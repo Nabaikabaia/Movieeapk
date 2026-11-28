@@ -17,8 +17,10 @@ import {
   Trophy,
   X,
 } from "lucide-react";
+import "./_group.css";
 import "./_sports-hub.css";
 
+type Sport = string;
 type MatchStatus = "Live" | "Upcoming" | "Results";
 type ApiObject = Record<string, any>;
 
@@ -186,7 +188,6 @@ export function SportsHub() {
   const [fixtures, setFixtures] = useState<Match[]>([]);
   const [news, setNews] = useState<NewsItem[]>([]);
   const [selectedDetails, setSelectedDetails] = useState<ApiObject | null>(null);
-  const [detailsReload, setDetailsReload] = useState(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [feedError, setFeedError] = useState("");
@@ -253,7 +254,6 @@ export function SportsHub() {
       return undefined;
     }
     const controller = new AbortController();
-    setSelectedDetails(null);
     setDetailsLoading(true);
     setDetailsError("");
     void fetchSports(`match/details?gameId=${encodeURIComponent(selectedMatch.id)}`, controller.signal)
@@ -265,7 +265,7 @@ export function SportsHub() {
         if (!controller.signal.aborted) setDetailsLoading(false);
       });
     return () => controller.abort();
-  }, [selectedMatch?.id, detailsReload]);
+  }, [selectedMatch?.id]);
 
   const visibleFixtures = useMemo(
     () =>
@@ -428,45 +428,6 @@ export function SportsHub() {
           </div>
         </section>
 
-        <section className="mt-6 px-4">
-          <div className="flex items-end justify-between px-1">
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-[1.7px] text-[#888f8d]">Between the lines</p>
-              <h2 className="mt-1 text-[17px] font-extrabold tracking-[-.5px] text-[#f5f2ea]">From the touchline</h2>
-            </div>
-            <button onClick={() => void loadLiveData()} className="pb-1 text-[9px] font-bold uppercase tracking-[.8px] text-[#c6c9c4]">{refreshing ? "Updating…" : "Refresh"} <ChevronRight size={12} className="inline" /></button>
-          </div>
-          <div className="mt-3 space-y-2.5">
-            {news.map((item) => (
-              <button
-                key={item.id}
-                disabled={!item.sourceUrl}
-                onClick={() => item.sourceUrl && window.open(item.sourceUrl, "_blank", "noopener,noreferrer")}
-                className="flex w-full items-center gap-3 rounded-[17px] border border-white/[.075] bg-[#181d1d] p-3 text-left"
-              >
-                {item.image ? (
-                  <img src={item.image} alt="" className="h-[58px] w-[58px] shrink-0 rounded-[13px] object-cover" />
-                ) : (
-                  <span className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-[13px] bg-white/[.06]">
-                    <Flame size={20} className="text-white/45" />
-                  </span>
-                )}
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[8px] font-extrabold tracking-[1px] text-[#e78b76]">{displayNewsDate(item.publishedAt)}</span>
-                  <span className="mt-1 block text-[11px] font-bold leading-[1.35] text-[#f0eee7]">{item.title}</span>
-                  <span className="mt-1 block text-[9px] text-[#858e89]">{item.sourceUrl ? "Read story" : "Story link unavailable"}</span>
-                </span>
-                <ChevronRight size={14} className="shrink-0 text-[#77817c]" />
-              </button>
-            ))}
-            {!news.length ? (
-              <p className="rounded-[17px] border border-white/[.075] bg-[#181d1d] p-4 text-[10px] text-[#aeb5b0]">
-                {loading ? "Loading sports news…" : feedError ? feedError : "No news items were returned by the sports feed."}
-              </p>
-            ) : null}
-          </div>
-        </section>
-
         <section className="mt-5 px-4" aria-label="Match fixtures">
           <div className="flex items-end justify-between px-1">
             <div>
@@ -556,6 +517,44 @@ export function SportsHub() {
           </div>
         </section>
 
+        <section className="mt-6 px-4">
+          <div className="flex items-end justify-between px-1">
+            <div>
+              <p className="text-[9px] font-bold uppercase tracking-[1.7px] text-[#888f8d]">Between the lines</p>
+              <h2 className="mt-1 text-[17px] font-extrabold tracking-[-.5px] text-[#f5f2ea]">From the touchline</h2>
+            </div>
+            <button onClick={() => void loadLiveData()} className="pb-1 text-[9px] font-bold uppercase tracking-[.8px] text-[#c6c9c4]">{refreshing ? "Updating…" : "Refresh"} <ChevronRight size={12} className="inline" /></button>
+          </div>
+          <div className="mt-3 space-y-2.5">
+            {news.map((item) => (
+              <button
+                key={item.id}
+                disabled={!item.sourceUrl}
+                onClick={() => item.sourceUrl && window.open(item.sourceUrl, "_blank", "noopener,noreferrer")}
+                className="flex w-full items-center gap-3 rounded-[17px] border border-white/[.075] bg-[#181d1d] p-3 text-left"
+              >
+                {item.image ? (
+                  <img src={item.image} alt="" className="h-[58px] w-[58px] shrink-0 rounded-[13px] object-cover" />
+                ) : (
+                  <span className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-[13px] bg-white/[.06]">
+                    <Flame size={20} className="text-white/45" />
+                  </span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[8px] font-extrabold tracking-[1px] text-[#e78b76]">{displayNewsDate(item.publishedAt)}</span>
+                  <span className="mt-1 block text-[11px] font-bold leading-[1.35] text-[#f0eee7]">{item.title}</span>
+                  <span className="mt-1 block text-[9px] text-[#858e89]">{item.sourceUrl ? "Read story" : "Story link unavailable"}</span>
+                </span>
+                <ChevronRight size={14} className="shrink-0 text-[#77817c]" />
+              </button>
+            ))}
+            {!news.length ? (
+              <p className="rounded-[17px] border border-white/[.075] bg-[#181d1d] p-4 text-[10px] text-[#aeb5b0]">
+                {loading ? "Loading sports news…" : feedError ? feedError : "No news items were returned by the sports feed."}
+              </p>
+            ) : null}
+          </div>
+        </section>
         <footer className="px-5 pb-4 pt-6 text-center text-[8px] font-semibold uppercase tracking-[1.25px] text-[#65706b]">
           Your front row, wherever you are
         </footer>
@@ -609,90 +608,20 @@ export function SportsHub() {
                   <p className="mt-2 text-[11px] font-bold text-[#f5f2ea]">{selectedMatch.home}</p>
                 </div>
                 <div className="flex items-center gap-2 text-[22px] font-black text-[#f9f5eb]">
-                  <span>{selectedDetails ? text(record(selectedDetailMatch.home).score, selectedMatch.homeScore || "—") : selectedMatch.homeScore ?? "—"}</span>
+                  <span>{selectedMatch.homeScore ?? "—"}</span>
                   <span className="text-[12px] text-white/30">:</span>
-                  <span>{selectedDetails ? text(record(selectedDetailMatch.away).score, selectedMatch.awayScore || "—") : selectedMatch.awayScore ?? "—"}</span>
+                  <span>{selectedMatch.awayScore ?? "—"}</span>
                 </div>
                 <div className="w-[36%]">
                   <div className="sports-crest mx-auto" style={{ "--crest": selectedMatch.awayColor } as CSSProperties}>{initials(selectedMatch.away)}</div>
                   <p className="mt-2 text-[11px] font-bold text-[#f5f2ea]">{selectedMatch.away}</p>
                 </div>
               </div>
-              {venueName ? <p className="mt-4 border-t border-white/[.08] pt-3 text-center text-[10px] text-[#aeb5b0]">{venueName}</p> : null}
+              <p className="mt-4 border-t border-white/[.08] pt-3 text-center text-[10px] text-[#aeb5b0]">{selectedMatch.venue}</p>
             </div>
-            {detailsLoading ? <p className="mt-4 text-[10px] text-[#aeb5b0]">Refreshing match details from the live feed…</p> : null}
-            {detailsError ? (
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-[14px] border border-white/10 bg-white/[.04] p-3 text-[10px] text-[#b9c0bb]">
-                <span>{detailsError}</span>
-                <button onClick={() => setDetailsReload((count) => count + 1)} className="font-bold text-[#ff8b76]">Retry</button>
-              </div>
-            ) : null}
-            <div className="mt-4 rounded-[14px] border border-white/[.08] bg-white/[.025] p-3.5">
-              <h3 className="text-[11px] font-bold text-[#f1eee7]">Players & formations</h3>
-              {selectedDetails ? (
-                <div className="mt-3 grid grid-cols-2 gap-3">
-                  {(["home", "away"] as const).map((side) => {
-                    const team = record(selectedDetailMatch[side]);
-                    const players = side === "home" ? homeLineups : awayLineups;
-                    return (
-                      <div key={side} className="min-w-0">
-                        <p className="truncate text-[9px] font-bold text-[#e5e2da]">{text(team.name, side === "home" ? selectedMatch.home : selectedMatch.away)}</p>
-                        <p className="mt-1 text-[8px] text-[#9da69f]">Formation: {text(team.formation, "Not supplied")}</p>
-                        <div className="mt-2 space-y-1.5">
-                          {players.slice(0, 7).map((player, index) => (
-                            <p key={text(player.id || player.athleteId, `${side}-${index}`)} className="truncate text-[8px] text-[#c8ccc5]">
-                              {text(player.jerseyNumber) ? `#${text(player.jerseyNumber)} ` : ""}{text(player.name || player.shortName, "Player")}
-                            </p>
-                          ))}
-                          {!players.length ? <p className="text-[8px] text-[#89918d]">Lineup not supplied</p> : null}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : !detailsLoading ? <p className="mt-2 text-[9px] text-[#9da69f]">No lineup data has been returned for this match.</p> : null}
-            </div>
-            <div className="mt-3 rounded-[14px] border border-white/[.08] bg-white/[.025] p-3.5">
-              <h3 className="text-[11px] font-bold text-[#f1eee7]">Predictions</h3>
-              {predictions.length ? predictions.map((prediction, index) => (
-                <div key={text(prediction.id, `prediction-${index}`)} className="mt-3 border-t border-white/[.08] pt-2.5">
-                  <p className="text-[9px] font-semibold text-[#e5e2da]">{text(prediction.title, "Prediction")}</p>
-                  {list(prediction.options).map((option, optionIndex) => (
-                    <p key={`${text(option.name, "option")}-${optionIndex}`} className="mt-1 flex justify-between gap-2 text-[8px] text-[#aeb5b0]">
-                      <span>{text(option.name, "Option")}</span><span>{text(option.percentage, "—")}%</span>
-                    </p>
-                  ))}
-                </div>
-              )) : <p className="mt-2 text-[9px] text-[#9da69f]">No predictions were returned for this match.</p>}
-            </div>
-            {topPerformers.length ? (
-              <div className="mt-3 rounded-[14px] border border-white/[.08] bg-white/[.025] p-3.5">
-                <h3 className="text-[11px] font-bold text-[#f1eee7]">Top performers</h3>
-                {topPerformers.map((performer, index) => (
-                  <p key={`${text(performer.category, "performer")}-${index}`} className="mt-2 text-[9px] text-[#c8ccc5]">
-                    {text(performer.category, "Category")}: {text(record(performer.home).name, "—")} · {text(record(performer.away).name, "—")}
-                  </p>
-                ))}
-              </div>
-            ) : null}
-            {trends.length || Array.isArray(missingPlayers.home) || Array.isArray(missingPlayers.away) || matchNews.length ? (
-              <div className="mt-3 rounded-[14px] border border-white/[.08] bg-white/[.025] p-3.5">
-                <h3 className="text-[11px] font-bold text-[#f1eee7]">Additional match data</h3>
-                {trends.map((trend, index) => (
-                  <p key={text(trend.id, `trend-${index}`)} className="mt-2 text-[9px] text-[#bfc5be]">{text(trend.text || trend.cause, "Trend")}</p>
-                ))}
-                {[...list(missingPlayers.home), ...list(missingPlayers.away)].map((player, index) => (
-                  <p key={text(player.id || player.athleteId, `missing-${index}`)} className="mt-2 text-[9px] text-[#d8b897]">
-                    {text(player.name, "Player")} · {text(record(player.injury).reason || player.status, "Unavailable")}
-                  </p>
-                ))}
-                {matchNews.map((item, index) => (
-                  <p key={text(item.id, `news-${index}`)} className="mt-2 text-[9px] text-[#c8ccc5]">{text(item.title, "Match news")}</p>
-                ))}
-              </div>
-            ) : null}
-            {selectedStreams.length ? (
-              <button onClick={() => window.open(selectedStreams[0], "_blank", "noopener,noreferrer")} className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-[13px] bg-[#ed4e3c] text-[11px] font-extrabold text-white">
+            <p className="mt-4 text-[11px] leading-relaxed text-[#ccd0ca]">{selectedMatch.note}</p>
+            {selectedMatch.stream ? (
+              <button className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-[13px] bg-[#ed4e3c] text-[11px] font-extrabold text-white">
                 <Play size={15} fill="currentColor" /> Watch live
               </button>
             ) : (
@@ -700,7 +629,7 @@ export function SportsHub() {
                 <Info size={16} className="mt-0.5 shrink-0 text-[#dfb37b]" />
                 <div>
                   <p className="text-[10px] font-bold text-[#edd4b4]">No live feed available</p>
-                  <p className="mt-1 text-[9px] leading-relaxed text-[#b4a18a]">No playable source was returned by the live match data.</p>
+                  <p className="mt-1 text-[9px] leading-relaxed text-[#b4a18a]">A broadcast stream has not been provided for this fixture. Follow the score and match updates here.</p>
                 </div>
               </div>
             )}

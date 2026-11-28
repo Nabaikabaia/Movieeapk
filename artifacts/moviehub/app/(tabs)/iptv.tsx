@@ -44,20 +44,34 @@ export default function IPTV() {
         const rawUrl = typeof stream === 'string' ? stream : stream?.url || stream?.streamUrl || stream?.src;
         if (!rawUrl) return null;
         try {
-          if (/\.html?$/i.test(new URL(rawUrl).pathname)) return null;
+          const parsed = new URL(rawUrl);
+          if (!['http:', 'https:'].includes(parsed.protocol) || /\.html?$/i.test(parsed.pathname)) return null;
         } catch {
           return null;
         }
+        const sourceId = String(stream?.id || `${channel.id || channel.name || 'channel'}-${index + 1}`);
+        const sourceTitle = stream?.title || stream?.name || stream?.quality || stream?.resolution || `Feed ${index + 1}`;
+        const proxyUrl = source === 'IPTV'
+          ? getIptvStream(rawUrl, stream?.userAgent || channel.userAgent, stream?.referrer || channel.referrer)
+          : rawUrl;
+        const proxy = {
+          id: `${sourceId}-proxy`,
+          title: `${sourceTitle} · proxy`,
+          url: proxyUrl,
+        };
+        if (source !== 'IPTV' || proxyUrl === rawUrl) return [proxy];
         return {
-          id: String(stream?.id || `${channel.id || channel.name || 'channel'}-${index + 1}`),
-          title: stream?.title || stream?.name || stream?.quality || stream?.resolution || `Feed ${index + 1}`,
-          url: source === 'IPTV'
-            ? getIptvStream(rawUrl, stream?.userAgent || channel.userAgent, stream?.referrer || channel.referrer)
-            : rawUrl,
+          ...proxy,
+          fallback: {
+            id: `${sourceId}-direct`,
+            title: `${sourceTitle} · direct`,
+            url: rawUrl,
+          },
         };
       })
-      .filter((item: any): item is { id: string; title: string; url: string } => !!item)
-      .slice(0, 6);
+      .filter(Boolean)
+      .flatMap((item: any) => item.fallback ? [item, item.fallback] : [item])
+      .slice(0, 8);
     if (!sources.length) {
       Alert.alert('Stream unavailable', 'This channel does not currently have a playable feed.');
       return;
