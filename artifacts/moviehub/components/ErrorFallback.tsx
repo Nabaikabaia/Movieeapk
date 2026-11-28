@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { Feather } from '@expo/vector-icons';
 import { reloadAppAsync } from 'expo';
+import { stripNetworkAddresses } from '@/lib/userErrors';
 
 export type ErrorFallbackProps = {
   error: Error;
@@ -34,9 +35,9 @@ export function ErrorFallback({ error, resetError }: ErrorFallbackProps) {
   };
 
   const formatErrorDetails = (): string => {
-    let details = `Error: ${error.message}\n\n`;
+    let details = `Error: ${stripNetworkAddresses(error.message)}\n\n`;
     if (error.stack) {
-      details += `Stack Trace:\n${error.stack}`;
+      details += `Stack Trace:\n${stripNetworkAddresses(error.stack)}`;
     }
     return details;
   };

@@ -1,21 +1,23 @@
 import {
-  MOVIEBOX_SOURCES_API,
+  MOVIEBOX_STREAM_SOURCE_ENDPOINTS,
+  MOVIEBOX_SUBTITLES_API,
   SUPABASE_PUBLISHABLE_KEY,
   SUPABASE_URL,
 } from './config';
+import { userSafeErrorMessage } from './userErrors';
 
 export const NABEES_API = 'https://spcytnumhpqpiwfwhycx.supabase.co/functions/v1/rapid-function';
 export const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXJhYmFzZSIsInJlZiI6Imx1ZWZjdWZmY29qeGNxZG1ybmdpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjYyNzQxNDEsImV4cCI6MjA4MTg1MDE0MX0.AeAsdjzttMtweZZWsYbfzm8D_5Kg5bPDveg8Qytzu5w';
 export const CONTENT_PROVIDERS = [
   { name: 'Nabees movie catalogue', host: 'rapid-function', feature: 'Discover, categories, search, details, recommendations, trailers' },
-  { name: 'MovieBox sources', host: 'h5-api.aoneroom.com', feature: 'Direct movie and series source and subtitle lookups' },
+  { name: 'MovieBox sources', host: 'ordered source servers', feature: 'Movie and series source lookups with automatic fallback' },
   { name: 'Nabees search suggestions', host: 'mumubmrvkqcgzidqubcc.supabase.co', feature: 'Search suggestions' },
   { name: 'Pluto TV', host: 'api.nabeestech.com/pluto', feature: 'Live channels and verified channel streams' },
   { name: 'IPTV directory', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'IPTV channel search, guide metadata, stream links' },
   { name: 'GlobeTV', host: 'movieapi.nabees.online/globetv', feature: 'International channels, countries and categories' },
   { name: 'Sports', host: 'movieapi.freesrv.com/moviebox/sports', feature: 'Live, upcoming and completed matches' },
   { name: 'Staff filmography', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'Related filmography' },
-  { name: 'Subtitles', host: 'h5-api.aoneroom.com', feature: 'Direct caption lookup for supported streams' },
+  { name: 'Subtitles', host: 'caption service', feature: 'Caption lookup for supported streams' },
 ] as const;
 
 export type Movie = {
@@ -96,9 +98,17 @@ const safe = async (url: string, init?: RequestInit, timeout = 16000) => {
     const res = await fetch(url, { ...init, signal: controller.signal });
     const data: any = await res.json();
     if (!res.ok || data?.success === false || (typeof data?.status === 'number' && data.status >= 400)) {
-      throw new Error(data?.message || data?.error || `Provider returned ${res.status}`);
+      throw new Error(userSafeErrorMessage(
+        data?.message || data?.error,
+        `Provider returned ${res.status}`,
+      ));
     }
     return data;
+  } catch (error) {
+    throw new Error(userSafeErrorMessage(
+      error,
+      'Could not reach the service. Check your internet connection and try again.',
+    ));
   } finally {
     clearTimeout(timer);
     init?.signal?.removeEventListener('abort', abort);
@@ -233,35 +243,55 @@ export async function getStreams(movie: Movie, season = 0, episode = 0): Promise
     season: String(season),
     episode: String(episode),
   }).toString();
-  const payload = await safe(`${MOVIEBOX_SOURCES_API}/sources?${params}`, undefined, 25_000);
-  const raw = Array.isArray(payload.streams) ? payload.streams : [];
-  return raw.map((x: any, i: number) => {
-    const url = String(x.playUrl || x.url || x.downloadUrl || '');
-    const rawSize = Number.parseInt(String(x.size_bytes ?? x.size ?? ''), 10);
-    const sizeMb = Number(x.size_mb);
-    const rawQuality = String(x.resolutions || x.quality || '480');
-    const rawSubtitles = Array.isArray(x.subtitles) ? x.subtitles : [];
-    const quality = rawQuality.replace(/[^\d]/g, '') || rawQuality;
-    return {
-      id: String(x.id || `${movie.subjectId}-${season}-${episode}-stream-${i}`),
-      url,
-      proxyUrl: String(x.playUrl || x.url || ''),
-      downloadUrl: String(x.downloadUrl || x.playUrl || x.url || ''),
-      quality,
-      size: String(x.size || (rawSize > 0
-        ? formatMovieboxSize(rawSize)
-        : sizeMb > 0
-          ? `${sizeMb} MB`
-          : '—')),
-      format: x.format || 'MP4',
-      audioTracks: [],
-      subtitles: (Array.isArray(rawSubtitles) ? rawSubtitles : []).filter((subtitle: any) => subtitle.url || subtitle.file || subtitle.src).map((subtitle: any) => ({
-        language: String(subtitle.language_name || subtitle.lanName || subtitle.language || subtitle.lan || subtitle.label || 'Subtitle'),
-        code: String(subtitle.language || subtitle.lan || subtitle.code || ''),
-        url: String(subtitle.url || subtitle.file || subtitle.src || ''),
-      })),
-    };
-  }).filter((stream: Stream) => /^https?:\/\//i.test(stream.url));
+  let receivedResponse = false;
+
+  for (const endpoint of MOVIEBOX_STREAM_SOURCE_ENDPOINTS) {
+    try {
+      const payload = await safe(`${endpoint}?${params}`, undefined, 12_000);
+      receivedResponse = true;
+      const raw = Array.isArray(payload?.streams)
+        ? payload.streams
+        : Array.isArray(payload?.data?.streams)
+          ? payload.data.streams
+          : [];
+      const streams = raw.map((x: any, i: number) => {
+        const url = String(x.playUrl || x.url || x.downloadUrl || '');
+        const rawSize = Number.parseInt(String(x.size_bytes ?? x.size ?? ''), 10);
+        const sizeMb = Number(x.size_mb);
+        const rawQuality = String(x.resolutions || x.quality || '480');
+        const rawSubtitles = Array.isArray(x.subtitles) ? x.subtitles : [];
+        const quality = rawQuality.replace(/[^\d]/g, '') || rawQuality;
+        return {
+          id: String(x.id || `${movie.subjectId}-${season}-${episode}-stream-${i}`),
+          url,
+          proxyUrl: String(x.playUrl || x.url || ''),
+          downloadUrl: String(x.downloadUrl || x.playUrl || x.url || ''),
+          quality,
+          size: String(x.size || (rawSize > 0
+            ? formatMovieboxSize(rawSize)
+            : sizeMb > 0
+              ? `${sizeMb} MB`
+              : '—')),
+          format: x.format || 'MP4',
+          audioTracks: [],
+          subtitles: rawSubtitles
+            .filter((subtitle: any) => subtitle.url || subtitle.file || subtitle.src)
+            .map((subtitle: any) => ({
+              language: String(subtitle.language_name || subtitle.lanName || subtitle.language || subtitle.lan || subtitle.label || 'Subtitle'),
+              code: String(subtitle.language || subtitle.lan || subtitle.code || ''),
+              url: String(subtitle.url || subtitle.file || subtitle.src || ''),
+            })),
+        } as Stream;
+      }).filter((stream: Stream) => /^https?:\/\//i.test(stream.url));
+
+      if (streams.length) return streams;
+    } catch {
+      // Try the next configured server without exposing endpoint details to the UI.
+    }
+  }
+
+  if (receivedResponse) return [];
+  throw new Error('Could not load playback sources. Check your internet connection and try again.');
 }
 export async function getSubtitles(movie: Movie, stream: Stream, season = 0, episode = 0): Promise<Stream['subtitles']> {
   const params = new URLSearchParams({
@@ -273,7 +303,7 @@ export async function getSubtitles(movie: Movie, stream: Stream, season = 0, epi
     episode: String(episode),
   });
   try {
-    const payload = await safe(`${MOVIEBOX_SOURCES_API}/subtitles?${params}`, undefined, 20_000);
+    const payload = await safe(`${MOVIEBOX_SUBTITLES_API}?${params}`, undefined, 20_000);
     const captions = Array.isArray(payload.subtitles) ? payload.subtitles : [];
     return captions
       .filter((caption: any) => caption.url || caption.downloadUrl)

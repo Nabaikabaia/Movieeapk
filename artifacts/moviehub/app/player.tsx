@@ -21,6 +21,7 @@ import { useKeepAwake } from 'expo-keep-awake';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useColors } from '@/hooks/useColors';
 import { getStreams, Movie, verifyPluto } from '@/lib/providers';
+import { userSafeErrorMessage } from '@/lib/userErrors';
 import { useDownloads } from '@/lib/Downloads';
 import { useQuery } from '@tanstack/react-query';
 import { parseCaptions, CaptionCue } from '@/lib/subtitles';
@@ -187,7 +188,7 @@ export default function Player() {
       return sources;
     },
     enabled: !!params.id,
-    retry: 1,
+    retry: false,
   });
 
   useEffect(() => {
@@ -208,7 +209,9 @@ export default function Player() {
     let cancelled = false;
     void verifyPluto(String(params.channelId))
       .then((streamUrl) => { if (!cancelled) setUrl(streamUrl); })
-      .catch((error) => { if (!cancelled) setFailure(error?.message || 'Live channel unavailable'); });
+      .catch((error) => {
+        if (!cancelled) setFailure(userSafeErrorMessage(error, 'Live channel unavailable. Check your connection and try again.'));
+      });
     return () => { cancelled = true; };
   }, [params.channelId, params.url]);
 
@@ -273,7 +276,10 @@ export default function Player() {
           setUrl(fallback.url);
           return;
         }
-        setFailure(event.error?.message || 'This video could not be played.');
+        setFailure(userSafeErrorMessage(
+          event.error?.message,
+          'This video could not be played. Try another source or check your connection.',
+        ));
       }
     });
     const playSub = player.addListener('playingChange', (event) => setPlaying(event.isPlaying));

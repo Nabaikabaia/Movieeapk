@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useColors } from '@/hooks/useColors';
 import { AudioOption, getDetails, getRecommendations, getStreams, getSubtitles, isAdultContent, Movie, Stream } from '@/lib/providers';
+import { userSafeErrorMessage } from '@/lib/userErrors';
 import { PlaybackOptionsPanel, PlaybackSeason } from '@/components/PlaybackOptionsPanel';
 import { useFavorites } from '@/lib/Favorites';
 import { useDownloads } from '@/lib/Downloads';
@@ -153,7 +154,7 @@ export default function MovieDetails() {
     staleTime: 0,
     refetchOnReconnect: true,
     refetchOnWindowFocus: false,
-    retry: 1,
+    retry: false,
   });
   const recommendationsQuery = useQuery({
     queryKey: ['recommendations', subject?.subjectId],
@@ -317,7 +318,7 @@ export default function MovieDetails() {
         },
       });
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'The Movie API could not load this stream.');
+      setActionError(userSafeErrorMessage(error, 'Could not load this stream. Check your connection and try again.'));
     } finally {
       setActionLoading(null);
     }
@@ -347,7 +348,7 @@ export default function MovieDetails() {
         : { posterUrl }, stream.headers);
       setDownloadNotice(isSeries ? 'Current episode added to Downloads.' : 'Movie added to Downloads.');
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'The Movie API could not prepare this download.');
+      setActionError(userSafeErrorMessage(error, 'Could not prepare this download. Check your connection and try again.'));
     } finally {
       setActionLoading(null);
     }
@@ -423,7 +424,7 @@ export default function MovieDetails() {
         setActionError(`${failedEpisodes.length} selected episode${failedEpisodes.length === 1 ? '' : 's'} had no downloadable source.`);
       }
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : 'Could not prepare the selected episode downloads.');
+      setActionError(userSafeErrorMessage(error, 'Could not prepare the selected episode downloads. Check your connection and try again.'));
     } finally {
       setActionLoading(null);
       setDownloadProgress(null);

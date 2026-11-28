@@ -10,7 +10,13 @@ export const SUPABASE_PUBLISHABLE_KEY = env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 export const NABEES_URL = 'https://spcytnumhpqpiwfwhycx.supabase.co/functions/v1/rapid-function';
 export const SUGGEST_URL = 'https://mumubmrvkqcgzidqubcc.supabase.co/functions/v1/movies/search-suggest';
 export const MOVIEBOX_WEB_ORIGIN = 'https://netnaija.film';
-export const MOVIEBOX_SOURCES_API = 'https://movieapi.freesrv.com/moviebox';
+// Keep this ordered: the first server is primary and later entries are fallbacks.
+// Append additional MovieBox source servers here when they become available.
+export const MOVIEBOX_STREAM_SOURCE_ENDPOINTS = [
+  'https://movieapi1.nabeestech.com/moviebox/sources',
+  'https://movieapi2.nabeestech.com/moviebox/sources',
+] as const;
+export const MOVIEBOX_SUBTITLES_API = 'https://movieapi.freesrv.com/moviebox/subtitles';
 export const MOVIEBOX_STREAM_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
   Accept: 'video/mp4,*/*;q=0.8',

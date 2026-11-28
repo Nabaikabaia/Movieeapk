@@ -7,18 +7,20 @@ content.
 | Source | App features | Notes |
 | --- | --- | --- |
 | Nabees rapid-function movie API | Home rails, all catalog categories, genre search, search suggestions, details, cast and recommendations | The title-details response supplies trailer and staff metadata when available. |
-| MovieBox upstream (`h5-api.aoneroom.com`, `netnaija.film`) | Direct source lookup, movie and series playback, and supported file downloads | The app requests source and caption metadata directly and sends the upstream's required playback headers. Results vary by title and episode. |
+| MovieBox source servers | Movie and series playback, and supported file downloads | Source lookup tries the configured primary server first, then the fallback server if the request fails or returns no playable streams. Results vary by title and episode. |
 | `movieapi.freesrv.com/moviebox/sports` | Dedicated live, upcoming and completed sports fixtures | Match playback is shown when a playable URL is provided. |
 | Pluto TV | Dedicated Pluto live-channel list and verified playback | The channel is verified when selected; availability varies by channel and region. |
 | IPTV directory and stream proxy | IPTV channel search and playback | Uses the existing public Supabase function and header-aware stream URLs. |
 | GlobeTV | Additional international channels within the IPTV tab | Closed, adult, or unstreamable channels are excluded. |
-| MovieBox caption endpoint | Caption lookup for supported streams | Subtitle playback depends on the caption format and Android video player. |
+| MovieBox caption service | Caption lookup for supported streams | Subtitle playback depends on the caption format and Android video player. |
 | Staff filmography | Related-title metadata | Retained as an imported provider; current movie detail pages prioritize cast and recommendations. |
 
 The app does not include alternate Moviebox v1/v3 providers or a WWE section.
-Movie source and caption metadata are requested directly from the MovieBox
-upstream. A successful source response may still contain URLs that the upstream
-CDN refuses to serve to a particular network or player.
+Playback-source servers are configured in priority order so additional
+fallbacks can be added without changing the player screens. User-facing network
+errors are sanitized and do not display provider or Supabase URLs. A successful
+source response may still contain media URLs that a CDN refuses to serve to a
+particular network or player.
 
 ## Local files and offline playback
 

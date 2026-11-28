@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import { Empty } from '@/lib/ui';
+import { userSafeErrorMessage } from '@/lib/userErrors';
 
 const PARTIAL_PREVIEW_MIN_BYTES = 1024 * 1024;
 const mb = (n: number) => n > 1024 ** 3
@@ -168,7 +169,10 @@ export default function DownloadsScreen() {
         );
         return;
       }
-      Alert.alert('Could not save video', error instanceof Error ? error.message : 'Try again after checking device storage.');
+      Alert.alert(
+        'Could not save video',
+        userSafeErrorMessage(error, 'Try again after checking device storage.'),
+      );
     }
   };
 
