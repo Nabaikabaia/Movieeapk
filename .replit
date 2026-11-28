@@ -10,3 +10,6 @@ expertMode = true
 localPort = 24622
 externalPort = 80
 exposeLocalhost = true
+
+[workflows]
+runButton = "Project"

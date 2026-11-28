@@ -1,0 +1,17 @@
+:root {
+  --moviehub-bg: #0a0a0a;
+  --moviehub-fg: #fafafa;
+  --moviehub-card: #141414;
+  --moviehub-secondary: #1f1f1f;
+  --moviehub-muted: #a6a6a6;
+  --moviehub-border: #2e2e2e;
+  --moviehub-red: #e41111;
+  --moviehub-green: #67c78b;
+}
+
+.downloads-current-frame {
+  min-height: 844px;
+  background: var(--moviehub-bg);
+  color: var(--moviehub-fg);
+  font-family: "Outfit", sans-serif;
+}
