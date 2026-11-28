@@ -1,0 +1,1 @@
+- [Android support target](android-support-target.md) — Moviehub targets Android 7+ across common phone brands; verify OS support separately from CPU architectures.
