@@ -274,6 +274,8 @@ export default function Player() {
           triedSourcesRef.current.add(failedUrl);
           setFailure('');
           setUrl(fallback.url);
+          player.replace(playerSource(fallback.url));
+          player.play();
           return;
         }
         setFailure(userSafeErrorMessage(
@@ -407,6 +409,8 @@ export default function Player() {
   const chooseQuality = (stream: NonNullable<typeof sourceQuery.data>[number]) => {
     setSelectedQuality(stream.quality);
     setUrl(stream.url);
+    player.replace(playerSource(stream.url));
+    player.play();
     setFailure('');
     setSettingsOpen(false);
     revealControls();
@@ -415,6 +419,8 @@ export default function Player() {
   const chooseLiveSource = (source: PlayerRouteSource) => {
     triedSourcesRef.current.clear();
     setUrl(source.url);
+    player.replace(playerSource(source.url));
+    player.play();
     setSelectedQuality('');
     setFailure('');
     setSettingsOpen(false);
