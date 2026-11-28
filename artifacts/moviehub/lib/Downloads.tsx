@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FS from 'expo-file-system/legacy';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/next';
 import * as Network from 'expo-network';
 import { Alert, Platform } from 'react-native';
 import { useUserPreferences } from './UserPreferences';
@@ -23,7 +23,7 @@ export type DownloadItem = DownloadMetadata & {
   localUri?: string;
   bytes: number;
   total: number;
-  state: 'queued'|'downloading'|'paused'|'complete'|'error';
+  state: 'queued'|'downloading'|'paused'|'complete'|'error'|'cancelled';
   resumeData?: string;
   error?: string;
   watchedSeconds?: number;
@@ -37,6 +37,8 @@ type Ctx = {
   updatePlaybackProgress: (id:string, seconds:number, duration:number) => void;
   pause:(id:string)=>Promise<void>;
   resume:(id:string)=>Promise<void>;
+  cancel:(id:string)=>Promise<void>;
+  retry:(id:string)=>Promise<void>;
   remove:(id:string)=>Promise<void>;
   removeAll:()=>void;
 };
@@ -130,14 +132,49 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
    },[pause,preferences.downloadNetwork,preferencesReady]);
   const remove=useCallback(async(id:string)=>{const t=tasks.current.get(id);if(t){try{await t.cancelAsync();}catch{}tasks.current.delete(id);}const item=items.find(x=>x.id===id);if(item){try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}}setItems(v=>v.filter(x=>x.id!==id));},[items]);
   const removeAll=useCallback(()=>Alert.alert('Delete all downloads?','This permanently removes every downloaded video from this app.',[{text:'Cancel',style:'cancel'},{text:'Delete all',style:'destructive',onPress:()=>{void Promise.all(items.map(i=>remove(i.id)));}}]),[items,remove]);
-   const value=useMemo(()=>({items,canStart:canDownloadNow,start,updatePlaybackProgress,pause,resume,remove,removeAll}),[items,canDownloadNow,start,updatePlaybackProgress,pause,resume,remove,removeAll]);
+    const cancel=useCallback(async(id:string)=>{
+      const task=tasks.current.get(id);
+      if(task){
+        try{await task.cancelAsync();}catch{}
+        tasks.current.delete(id);
+      }
+      const item=items.find(x=>x.id===id);
+      if(item)try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
+      replace(id,x=>({...x,state:'cancelled',bytes:0,total:0,resumeData:undefined,localUri:undefined,error:undefined}));
+    },[items,replace]);
+    const retry=useCallback(async(id:string)=>{
+      const item=items.find(x=>x.id===id);
+      if(!item||Platform.OS==='web')return;
+      if(!(await canDownloadNow()))return;
+      try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
+      replace(id,x=>({...x,state:'downloading',bytes:0,total:0,resumeData:undefined,localUri:undefined,error:undefined}));
+      const task=FS.createDownloadResumable(item.sourceUrl,item.uri,{headers:item.requestHeaders},p=>replace(id,x=>({...x,state:'downloading',bytes:p.totalBytesWritten,total:p.totalBytesExpectedToWrite>0?p.totalBytesExpectedToWrite:x.total,resumeData:task.savable().resumeData})));
+      tasks.current.set(id,task);
+      try{
+        const result=await task.downloadAsync();
+        tasks.current.delete(id);
+        if(result?.uri){replace(id,x=>({...x,state:'complete',localUri:result.uri,bytes:x.total||x.bytes}));void notifyComplete(item.title);}
+      }catch(error:any){
+        tasks.current.delete(id);
+        if(!String(error?.message||error).toLowerCase().includes('cancel'))replace(id,x=>({...x,state:'error',error:error?.message||'Download failed'}));
+      }
+    },[canDownloadNow,items,notifyComplete,replace]);
+    const value=useMemo(()=>({items,canStart:canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeAll}),[items,canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeAll]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export const useDownloads=()=>{const c=useContext(Context);if(!c)throw new Error('DownloadsProvider missing');return c;};
+
+export class SaveToDevicePermissionError extends Error {
+  constructor(public readonly canAskAgain:boolean){
+    super('Moviehub needs permission to add this video to your device library.');
+    this.name='SaveToDevicePermissionError';
+  }
+}
+
 export async function saveToDevice(uri:string) {
   if(Platform.OS==='web')return false;
   const permission=await MediaLibrary.requestPermissionsAsync(true,['video']);
-  if(!permission.granted)throw new Error('Allow video library access to save this download to the device.');
-  await MediaLibrary.createAssetAsync(uri);
+  if(!permission.granted)throw new SaveToDevicePermissionError(permission.canAskAgain);
+  await MediaLibrary.Asset.create(uri);
   return true;
 }

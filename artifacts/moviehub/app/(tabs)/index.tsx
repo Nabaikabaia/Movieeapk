@@ -55,6 +55,9 @@ function FeaturedOrbitCard({
   onPress,
   onExplore,
 }: OrbitCardProps) {
+  const imageUrl = movie.cover?.url || movie.coverUrl || movie.poster || '';
+  const [imageFailed, setImageFailed] = useState(!imageUrl);
+  useEffect(() => setImageFailed(!imageUrl), [imageUrl]);
   const orbitStyle = useAnimatedStyle(() => {
     const orbitPosition = virtualPosition - progress.value;
     const angle = orbitPosition * 38;
@@ -95,13 +98,20 @@ function FeaturedOrbitCard({
         elevation: isActive ? 12 : 4,
       }, orbitStyle]}
     >
-      <Image
-        source={{ uri: movie.cover?.url || movie.coverUrl || movie.poster || '' }}
-        contentFit="cover"
-        cachePolicy="disk"
-        transition={320}
-        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
-      />
+      {imageFailed ? (
+        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="film-outline" size={42} color="rgba(255,255,255,.48)" />
+        </View>
+      ) : (
+        <Image
+          source={{ uri: imageUrl }}
+          contentFit="cover"
+          cachePolicy="disk"
+          transition={320}
+          onError={() => setImageFailed(true)}
+          style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+        />
+      )}
       <LinearGradient
         colors={isActive
           ? ['rgba(8,9,11,.06)', 'rgba(8,9,11,.08)', 'rgba(8,9,11,.96)']
@@ -199,7 +209,7 @@ export default function Home() {
       .filter((movie) => {
         const id = String(movie.subjectId);
         if (preferences.parentalControlsEnabled && isAdultContent(movie)) return false;
-        if (!(movie.cover?.url || movie.coverUrl || movie.poster) || seen.has(id)) return false;
+        if (seen.has(id)) return false;
         seen.add(id);
         return true;
       })
@@ -452,7 +462,7 @@ export default function Home() {
             accessibilityLabel="Featured titles. Swipe left or right to rotate."
             style={{ height: 390, marginHorizontal: 14, overflow: 'hidden', position: 'relative' }}
           >
-            {heroSlides.length > 1 && [-2, -1, 0, 1, 2].map((offset) => {
+            {(heroSlides.length > 1 ? [-2, -1, 0, 1, 2] : [0]).map((offset) => {
               const virtualPosition = carouselPosition + offset;
               const index = ((virtualPosition % heroSlides.length) + heroSlides.length) % heroSlides.length;
               const movie = heroSlides[index];

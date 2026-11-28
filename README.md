@@ -46,6 +46,23 @@ secrets before distributing production releases. Never commit signing keys.
   version and device codec support, not every historical Android device.
 - Use content you own or are authorized to stream and download.
 
+#### Android version and CPU architecture evidence
+
+- The installed app uses Expo SDK 58 and React Native 0.88. React Native's
+  installed Android build configuration sets `minSdk` to API 24 (Android 7).
+- The installed React Native Gradle configuration defaults to
+  `armeabi-v7a`, `arm64-v8a`, `x86`, and `x86_64` when no architecture override
+  is supplied. The APK workflow does not set an override, so it requests the
+  SDK's default universal architecture set, including 32-bit and 64-bit ARM.
+- No APK or Android build output is present in this workspace. Therefore the
+  final packaged ABI list and each transitive native library's packaged binary
+  have not been independently inspected. Treat the listed ABIs as build
+  configuration, not verified device coverage; inspect the APK from a
+  successful Android build before making stronger compatibility claims.
+- Picture-in-picture is enabled in both the Expo Video plugin configuration
+  and the player view. It still requires Android/device support and was not
+  verified on a physical device in this workspace.
+
 ### Development
 
 ```sh

@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
-import { DownloadItem, useDownloads, saveToDevice } from '@/lib/Downloads';
+import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import { Empty } from '@/lib/ui';
 
 const PARTIAL_PREVIEW_MIN_BYTES = 1024 * 1024;
@@ -54,11 +54,25 @@ function progressCopy(item: DownloadItem) {
   return 'Not started';
 }
 
+function transferCopy(item: DownloadItem) {
+  if (item.state === 'error') return item.error || 'Download failed';
+  const label = item.state === 'downloading'
+    ? 'Downloading'
+    : item.state === 'paused'
+      ? 'Paused'
+      : item.state === 'cancelled'
+        ? 'Canceled · retry available'
+        : item.state === 'queued'
+          ? 'Waiting to start'
+          : 'Ready offline';
+  return `${label} · ${mb(item.bytes)}${item.total > 0 ? ` of ${mb(item.total)}` : ''}`;
+}
+
 export default function DownloadsScreen() {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { items, pause, resume, remove, removeAll } = useDownloads();
+  const { items, pause, resume, cancel, retry, remove, removeAll } = useDownloads();
   const [expandedFolders, setExpandedFolders] = useState<string[]>([]);
   const finished = items.filter((item) => item.state === 'complete').length;
   const active = items.filter((item) => item.state === 'downloading').length;
@@ -135,6 +149,29 @@ export default function DownloadsScreen() {
     removeAll();
   };
 
+  const saveToLibrary = async (item: DownloadItem) => {
+    try {
+      const saved = await saveToDevice(item.localUri || item.uri);
+      if (saved) Alert.alert('Saved to device', 'This video is now in your Android video library.');
+    } catch (error) {
+      if (error instanceof SaveToDevicePermissionError) {
+        Alert.alert(
+          'Video library access needed',
+          error.canAskAgain
+            ? 'Allow Moviehub to add this video to your device library. You can retry now or change access in Android settings.'
+            : 'Android has blocked this permission. Open app settings and allow video access, then try again.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            ...(error.canAskAgain ? [{ text: 'Try again', onPress: () => void saveToLibrary(item) }] : []),
+            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+          ],
+        );
+        return;
+      }
+      Alert.alert('Could not save video', error instanceof Error ? error.message : 'Try again after checking device storage.');
+    }
+  };
+
   const progressBar = (value: number, color = colors.primary) => (
     <View style={{ height: 4, borderRadius: 4, backgroundColor: colors.secondary, overflow: 'hidden' }}>
       <View style={{ height: '100%', width: `${Math.max(value > 0 ? 3 : 0, value * 100)}%`, backgroundColor: color }} />
@@ -161,26 +198,35 @@ export default function DownloadsScreen() {
               {identity?.episodeTitle || item.title}
             </Text>
             <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 9, marginTop: 3 }}>
-              {isComplete ? `Ready offline · ${mb(item.bytes || item.total)}` : item.error || `${item.state === 'downloading' ? 'Downloading' : item.state === 'paused' ? 'Paused' : 'Waiting'} · ${mb(item.bytes)}${item.total > 0 ? ` of ${mb(item.total)}` : ''}`}
+              {transferCopy(item)}
             </Text>
           </View>
           {item.state === 'downloading' ? (
             <Pressable onPress={() => void pause(item.id)} accessibilityLabel="Pause episode download" testID={`pause-${item.id}`} style={{ padding: 5 }}>
               <Ionicons name="pause-circle" size={26} color={colors.foreground} />
             </Pressable>
-          ) : item.state === 'paused' || item.state === 'error' || item.state === 'queued' ? (
+          ) : item.state === 'error' || item.state === 'cancelled' ? (
+            <Pressable onPress={() => void retry(item.id)} accessibilityLabel="Retry episode download" testID={`retry-${item.id}`} style={{ padding: 5 }}>
+              <Ionicons name="refresh-circle" size={26} color={colors.primary} />
+            </Pressable>
+          ) : item.state === 'paused' || item.state === 'queued' ? (
             <Pressable onPress={() => void resume(item.id)} accessibilityLabel="Continue episode download" testID={`resume-${item.id}`} style={{ padding: 5 }}>
               <Ionicons name="play-circle" size={26} color={colors.primary} />
             </Pressable>
           ) : (
             <Pressable
-              onPress={() => void saveToDevice(item.localUri || item.uri).then(() => Alert.alert('Saved to device', 'This video is now in your Android video library.')).catch((error) => Alert.alert('Permission needed', error.message))}
+              onPress={() => void saveToLibrary(item)}
               accessibilityLabel="Save episode to device video library"
               style={{ padding: 5 }}
             >
               <Ionicons name="share-outline" size={19} color={colors.primary} />
             </Pressable>
           )}
+          {item.state === 'downloading' || item.state === 'paused' ? (
+            <Pressable onPress={() => void cancel(item.id)} accessibilityLabel="Cancel episode download" testID={`cancel-${item.id}`} style={{ padding: 5 }}>
+              <Ionicons name="close-circle-outline" size={20} color={colors.mutedForeground} />
+            </Pressable>
+          ) : null}
           <Pressable onPress={() => confirmDelete(item)} accessibilityLabel="Delete episode download" testID={`delete-${item.id}`} style={{ padding: 5 }}>
             <Ionicons name="trash-outline" size={17} color={colors.mutedForeground} />
           </Pressable>
@@ -239,22 +285,31 @@ export default function DownloadsScreen() {
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>{item.title}</Text>
             <Text numberOfLines={2} style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 5 }}>
-              {isComplete ? `Ready offline · ${mb(item.bytes || item.total)}` : item.error || `${item.state === 'downloading' ? 'Downloading' : item.state === 'paused' ? 'Paused' : 'Waiting'} · ${mb(item.bytes)}${item.total > 0 ? ` of ${mb(item.total)}` : ''}`}
+              {transferCopy(item)}
             </Text>
           </View>
           {item.state === 'downloading' ? (
             <Pressable onPress={() => void pause(item.id)} accessibilityLabel="Pause download" testID={`pause-${item.id}`} style={{ padding: 6 }}>
               <Ionicons name="pause-circle" size={27} color={colors.foreground} />
             </Pressable>
-          ) : item.state === 'paused' || item.state === 'error' || item.state === 'queued' ? (
+          ) : item.state === 'error' || item.state === 'cancelled' ? (
+            <Pressable onPress={() => void retry(item.id)} accessibilityLabel="Retry download" testID={`retry-${item.id}`} style={{ padding: 6 }}>
+              <Ionicons name="refresh-circle" size={27} color={colors.primary} />
+            </Pressable>
+          ) : item.state === 'paused' || item.state === 'queued' ? (
             <Pressable onPress={() => void resume(item.id)} accessibilityLabel="Continue download" testID={`resume-${item.id}`} style={{ padding: 6 }}>
               <Ionicons name="play-circle" size={27} color={colors.primary} />
             </Pressable>
           ) : (
-            <Pressable onPress={() => void saveToDevice(item.localUri || item.uri).then(() => Alert.alert('Saved to device', 'This video is now in your Android video library.')).catch((error) => Alert.alert('Permission needed', error.message))} accessibilityLabel="Save to device video library" style={{ padding: 6 }}>
+            <Pressable onPress={() => void saveToLibrary(item)} accessibilityLabel="Save to device video library" style={{ padding: 6 }}>
               <Ionicons name="share-outline" size={20} color={colors.primary} />
             </Pressable>
           )}
+          {item.state === 'downloading' || item.state === 'paused' ? (
+            <Pressable onPress={() => void cancel(item.id)} accessibilityLabel="Cancel download" testID={`cancel-${item.id}`} style={{ padding: 6 }}>
+              <Ionicons name="close-circle-outline" size={20} color={colors.mutedForeground} />
+            </Pressable>
+          ) : null}
           <Pressable onPress={() => confirmDelete(item)} accessibilityLabel="Delete download" testID={`delete-${item.id}`} style={{ padding: 6 }}>
             <Ionicons name="trash-outline" size={18} color={colors.mutedForeground} />
           </Pressable>
@@ -369,7 +424,7 @@ export default function DownloadsScreen() {
 
           {movies.length ? (
             <View style={{ gap: 12, marginTop: folders.length ? 20 : 17 }}>
-              {folders.length ? <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 16 }}>Movies</Text> : null}
+              <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 16 }}>Movies</Text>
               {movies.map(renderMovie)}
             </View>
           ) : null}

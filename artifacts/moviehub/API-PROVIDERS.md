@@ -22,8 +22,10 @@ CDN refuses to serve to a particular network or player.
 
 ## Local files and offline playback
 
-Opening a local video uses Android's document picker, so the user selects the
-specific files to play. Moviehub does not request broad “all files” access.
+Users can browse device videos with video-only media-library access or choose
+specific files with Android's document picker. Moviehub does not request broad
+“all files” access. Files chosen through the picker are copied into the app's
+private library; device-library videos remain in their original location.
 Download progress and pause/resume state are stored locally. If a provider does
 not support resumable transfers, Android or the provider may refuse to continue.
 Completed downloads can be explicitly copied to Android's video library after

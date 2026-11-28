@@ -20,7 +20,9 @@
     },
     "plugins": [
       "expo-router",
-      "expo-video",
+      ["expo-video", {
+        "supportsPictureInPicture": true
+      }],
       ["expo-notifications", {
         "icon": "./assets/images/icon.png",
         "color": "#E41111",
