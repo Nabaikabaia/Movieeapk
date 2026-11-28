@@ -10,6 +10,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import type { GestureResponderEvent } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -133,11 +134,15 @@ export default function Player() {
   const [trackWidth, setTrackWidth] = useState(1);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
+  const [seekFeedback, setSeekFeedback] = useState<'back' | 'forward' | null>(null);
   const [captions, setCaptions] = useState<CaptionCue[]>([]);
   const [subtitleLoading, setSubtitleLoading] = useState(false);
   const [audioTracks, setAudioTracks] = useState<any[]>([]);
   const [activeAudioId, setActiveAudioId] = useState(String(params.audio || 'auto'));
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const surfaceTapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const seekFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastSurfaceTap = useRef<{ at: number; zone: 'left' | 'center' | 'right' } | null>(null);
   const videoViewRef = useRef<VideoView>(null);
   const activeUrlRef = useRef(url);
   const routeSourcesRef = useRef(routeSources);
@@ -338,6 +343,12 @@ export default function Player() {
     return () => { if (hideTimer.current) clearTimeout(hideTimer.current); };
   }, [controlsVisible, playing, settingsOpen, isScrubbing]);
 
+  useEffect(() => () => {
+    if (hideTimer.current) clearTimeout(hideTimer.current);
+    if (surfaceTapTimer.current) clearTimeout(surfaceTapTimer.current);
+    if (seekFeedbackTimer.current) clearTimeout(seekFeedbackTimer.current);
+  }, []);
+
   const subtitleOptions = [...new Map(
     (sourceQuery.data || []).flatMap((stream) => stream.subtitles || []).map((subtitle) => [subtitle.url, subtitle]),
   ).values()];
@@ -428,6 +439,52 @@ export default function Player() {
     if (playing) player.pause();
     else player.play();
   };
+  const handleVideoSurfaceTap = (event: GestureResponderEvent) => {
+    if (controlsLocked) return;
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return;
+    }
+
+    const tapX = Number.isFinite(event.nativeEvent.locationX)
+      ? event.nativeEvent.locationX
+      : viewportWidth / 2;
+    const zone = tapX < viewportWidth * 0.34
+      ? 'left'
+      : tapX > viewportWidth * 0.66
+        ? 'right'
+        : 'center';
+    const now = Date.now();
+    const previousTap = lastSurfaceTap.current;
+
+    if (previousTap && now - previousTap.at <= 280 && previousTap.zone === zone) {
+      if (surfaceTapTimer.current) clearTimeout(surfaceTapTimer.current);
+      surfaceTapTimer.current = undefined;
+      lastSurfaceTap.current = null;
+
+      if (zone === 'center') {
+        togglePlayback();
+      } else if (!isLive) {
+        const direction = zone === 'left' ? -1 : 1;
+        player.seekBy(direction * 10);
+        setSeekFeedback(direction < 0 ? 'back' : 'forward');
+        if (seekFeedbackTimer.current) clearTimeout(seekFeedbackTimer.current);
+        seekFeedbackTimer.current = setTimeout(() => setSeekFeedback(null), 700);
+        revealControls();
+      } else {
+        revealControls();
+      }
+      return;
+    }
+
+    lastSurfaceTap.current = { at: now, zone };
+    if (surfaceTapTimer.current) clearTimeout(surfaceTapTimer.current);
+    surfaceTapTimer.current = setTimeout(() => {
+      lastSurfaceTap.current = null;
+      surfaceTapTimer.current = undefined;
+      controlsVisible ? setControlsVisible(false) : revealControls();
+    }, 280);
+  };
   const seekTo = (x: number) => {
     if (duration > 0 && Number.isFinite(duration) && !isLive) {
       player.currentTime = Math.max(0, Math.min(duration, (x / trackWidth) * duration));
@@ -461,17 +518,19 @@ export default function Player() {
           nativeControls={false}
           fullscreenOptions={{ enable: true }}
           allowsPictureInPicture
+          startsPictureInPictureAutomatically={Platform.OS !== 'web'}
+          onPictureInPictureStart={() => {
+            setControlsVisible(false);
+            setSettingsOpen(false);
+          }}
+          onPictureInPictureStop={revealControls}
         />
       )}
 
       {!!url ? (
         <Pressable
           accessibilityLabel={controlsVisible ? 'Hide player controls' : 'Show player controls'}
-          onPress={() => {
-            if (controlsLocked) return;
-            if (settingsOpen) { setSettingsOpen(false); return; }
-            controlsVisible ? setControlsVisible(false) : revealControls();
-          }}
+          onPress={handleVideoSurfaceTap}
           style={StyleSheet.absoluteFill}
         />
       ) : null}
@@ -777,6 +836,18 @@ export default function Player() {
         </Animated.View>
       )}
 
+      {!!seekFeedback && controlsVisible && !controlsLocked ? (
+        <Animated.View
+          entering={FadeIn.duration(90)}
+          exiting={FadeOut.duration(180)}
+          pointerEvents="none"
+          style={[styles.seekFeedback, seekFeedback === 'back' ? styles.seekFeedbackLeft : styles.seekFeedbackRight]}
+        >
+          <Ionicons name={seekFeedback === 'back' ? 'play-back' : 'play-forward'} size={25} color="#fff" />
+          <Text style={styles.seekFeedbackLabel}>10 SEC</Text>
+        </Animated.View>
+      ) : null}
+
       {subtitleLoading ? (
         <View pointerEvents="none" style={[styles.captionWrap, { bottom: controlsVisible ? 152 : 62 }]}>
           <Text style={styles.captionText}>Loading {subtitleLanguage || 'subtitles'}…</Text>
@@ -865,6 +936,10 @@ const styles = StyleSheet.create({
   lockOverlay: { ...StyleSheet.absoluteFill, zIndex: 8, alignItems: 'center', justifyContent: 'center' },
   lockBadge: { width: 58, height: 58, borderRadius: 29, backgroundColor: 'rgba(0,0,0,.62)', borderWidth: 1, borderColor: 'rgba(255,255,255,.23)', alignItems: 'center', justifyContent: 'center' },
   lockHint: { color: 'rgba(255,255,255,.72)', fontFamily: 'Outfit_500Medium', fontSize: 11, marginTop: 9 },
+  seekFeedback: { position: 'absolute', top: '40%', width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', gap: 3, backgroundColor: 'rgba(10,12,16,.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,.22)', zIndex: 7 },
+  seekFeedbackLeft: { left: '17%' },
+  seekFeedbackRight: { right: '17%' },
+  seekFeedbackLabel: { color: 'rgba(255,255,255,.82)', fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: .6 },
   captionWrap: { position: 'absolute', left: 22, right: 22, alignItems: 'center', zIndex: 6 },
   captionText: { overflow: 'hidden', color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 17, lineHeight: 24, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 6, backgroundColor: 'rgba(0,0,0,.78)', textShadowColor: 'rgba(0,0,0,.85)', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 3 },
   bufferText: { color: 'rgba(255,255,255,.76)', fontFamily: 'Outfit_600SemiBold', fontSize: 13, textAlign: 'center' },
