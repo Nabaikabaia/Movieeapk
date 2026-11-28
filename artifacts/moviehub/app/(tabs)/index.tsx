@@ -339,12 +339,9 @@ export default function Home() {
       !preferences.parentalControlsEnabled || !isAdultContent(movie)
     ));
   };
-  const hasCatalogData = categoryQueries.some((query) => (
-    query.data?.some((movie) => !preferences.parentalControlsEnabled || !isAdultContent(movie))
-  ));
   const loadingCatalog = categoryQueries.slice(0, activeCategoryCount).some((query) => query.isFetching);
   const activeQueries = categoryQueries.slice(0, activeCategoryCount);
-  const allCatalogRequestsFailed = activeQueries.length > 0 && activeQueries.every((query) => query.isError);
+  const catalogRequestFailed = activeQueries.some((query) => query.isError);
   const refreshCatalog = useCallback(async () => {
     setRefreshingHome(true);
     try {
@@ -463,18 +460,29 @@ export default function Home() {
         </Animated.View>
       ) : null}
 
-      {!hasCatalogData && loadingCatalog ? (
+      {!heroSlides.length && loadingCatalog ? (
         <View style={{ height: 185, marginHorizontal: 14, borderRadius: 24, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, padding: 20, justifyContent: 'flex-end', overflow: 'hidden' }}>
           <View style={{ width: 104, height: 8, backgroundColor: colors.secondary, borderRadius: 8, marginBottom: 12 }} />
           <View style={{ width: '76%', height: 22, backgroundColor: colors.secondary, borderRadius: 8, marginBottom: 9 }} />
           <View style={{ width: '58%', height: 11, backgroundColor: colors.secondary, borderRadius: 8 }} />
           <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', marginTop: 13 }}>Finding your next watch…</Text>
+          <Pressable
+            onPress={() => void refreshCatalog()}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading featured titles"
+            testID="retry-featured-catalog"
+            style={{ alignSelf: 'flex-start', marginTop: 10, paddingVertical: 6, paddingHorizontal: 10, borderRadius: 14, backgroundColor: colors.secondary }}
+          >
+            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 11 }}>Try again</Text>
+          </Pressable>
         </View>
       ) : null}
 
-      {!hasCatalogData && allCatalogRequestsFailed ? (
+      {!heroSlides.length && !loadingCatalog ? (
         <Problem
-          message="The movie catalog could not be reached. Check your connection and try again."
+          message={catalogRequestFailed
+            ? 'The movie catalog could not be reached. Check your connection and try again.'
+            : 'No featured titles are available right now. Try again shortly.'}
           retry={() => void refreshCatalog()}
         />
       ) : null}

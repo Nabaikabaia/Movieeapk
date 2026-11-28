@@ -102,11 +102,16 @@ export default function RootLayout() {
       timer = setTimeout(() => {
         const allQueries = dehydrate(queryClient, {
           shouldDehydrateQuery: (query) =>
-            query.state.status === 'success'
+            query.state.data !== undefined
             && OFFLINE_QUERY_PREFIXES.includes(String(query.queryKey[0])),
         });
         const queries = [...allQueries.queries]
-          .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
+          .sort((a, b) => {
+            const aIsHomepageCategory = a.queryKey[1] === 'homepage-category';
+            const bIsHomepageCategory = b.queryKey[1] === 'homepage-category';
+            if (aIsHomepageCategory !== bIsHomepageCategory) return aIsHomepageCategory ? -1 : 1;
+            return b.state.dataUpdatedAt - a.state.dataUpdatedAt;
+          })
           .slice(0, 48);
         void AsyncStorage.setItem(
           OFFLINE_CACHE_KEY,
