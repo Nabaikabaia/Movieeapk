@@ -21,6 +21,7 @@ import Animated, {
   interpolate,
   runOnJS,
   SharedValue,
+  withDecay,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -31,6 +32,9 @@ import { GENRES, MOVIE_CATEGORIES } from '@/lib/catalog';
 import { findMovies, getMovies, isAdultContent, Movie } from '@/lib/providers';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { NabeesOrbitMark, Problem, Rail, RailSkeleton } from '@/lib/ui';
+
+const CAROUSEL_CARD_BUFFER = 10;
+const CAROUSEL_MAX_FLING_CARDS = CAROUSEL_CARD_BUFFER - 2;
 
 type OrbitCardProps = {
   movie: Movie;
@@ -250,6 +254,33 @@ export default function Home() {
       },
     );
   }, [carouselProgress, settleCarouselCard, unlockCarousel]);
+  const rollCarouselWithMomentum = useCallback((velocity: number) => {
+    const token = ++carouselMotionToken.current;
+    const origin = carouselGestureOrigin.current;
+    carouselTransitioning.current = true;
+    carouselProgress.value = withDecay(
+      {
+        velocity,
+        deceleration: 0.985,
+        clamp: [origin - CAROUSEL_MAX_FLING_CARDS, origin + CAROUSEL_MAX_FLING_CARDS],
+      },
+      (finished) => {
+        if (!finished) {
+          runOnJS(unlockCarousel)(token);
+          return;
+        }
+        const targetPosition = Math.round(carouselProgress.value);
+        carouselProgress.value = withSpring(
+          targetPosition,
+          { damping: 16, stiffness: 118, mass: 0.68 },
+          (settled) => {
+            if (settled) runOnJS(settleCarouselCard)(targetPosition, token);
+            else runOnJS(unlockCarousel)(token);
+          },
+        );
+      },
+    );
+  }, [carouselProgress, settleCarouselCard, unlockCarousel]);
   const navigateCarousel = useCallback((direction: number) => {
     const length = heroSlides.length;
     if (length < 2 || carouselTransitioning.current) return;
@@ -276,21 +307,14 @@ export default function Home() {
     },
     onPanResponderRelease: (_event, gesture) => {
       if (!carouselTransitioning.current) return;
-      const projectedDistance = gesture.dx + gesture.vx * 180;
-      const projectedCards = -projectedDistance / swipeStride;
-      const fling = Math.abs(projectedCards) < 0.18
-        ? 0
-        : Math.max(-2, Math.min(2, projectedCards));
-      const targetPosition = Math.round(carouselGestureOrigin.current + fling);
-      const flingVelocity = -gesture.vx * 1000 / swipeStride;
-      animateCarouselTo(targetPosition, flingVelocity);
+      rollCarouselWithMomentum(-gesture.vx * 1000 / swipeStride);
     },
     onPanResponderTerminate: () => {
       if (!carouselTransitioning.current) return;
       animateCarouselTo(Math.round(carouselGestureOrigin.current));
     },
     onPanResponderTerminationRequest: () => true,
-  }), [animateCarouselTo, carouselProgress, screenWidth, swipeStride]);
+  }), [animateCarouselTo, carouselProgress, rollCarouselWithMomentum, screenWidth, swipeStride]);
 
   useEffect(() => {
     if (heroSlides.length < 2) return undefined;
@@ -462,7 +486,10 @@ export default function Home() {
             accessibilityLabel="Featured titles. Swipe left or right to rotate."
             style={{ height: 390, marginHorizontal: 14, overflow: 'hidden', position: 'relative' }}
           >
-            {(heroSlides.length > 1 ? [-2, -1, 0, 1, 2] : [0]).map((offset) => {
+            {(heroSlides.length > 1
+              ? Array.from({ length: CAROUSEL_CARD_BUFFER * 2 + 1 }, (_, index) => index - CAROUSEL_CARD_BUFFER)
+              : [0]
+            ).map((offset) => {
               const virtualPosition = carouselPosition + offset;
               const index = ((virtualPosition % heroSlides.length) + heroSlides.length) % heroSlides.length;
               const movie = heroSlides[index];
@@ -484,7 +511,7 @@ export default function Home() {
           </View>
 
           <View accessibilityRole="progressbar" accessibilityValue={{ now: (carouselIndex % heroSlides.length) + 1, min: 1, max: heroSlides.length }} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 3 }}>
-            {heroSlides.slice(0, 6).map((slide, index) => (
+            {heroSlides.map((slide, index) => (
               <View
                 key={String(slide.subjectId)}
                 style={{
