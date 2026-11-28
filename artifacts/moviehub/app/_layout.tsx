@@ -26,7 +26,7 @@ SplashScreen.preventAutoHideAsync();
 
 const OFFLINE_CACHE_KEY = 'moviehub-offline-content-v1';
 const OFFLINE_CACHE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
-const OFFLINE_QUERY_PREFIXES = ['moviehub', 'details', 'recommendations', 'category', 'genre', 'search-results', 'browse-list', 'staff-filmography'];
+const OFFLINE_QUERY_PREFIXES = ['moviehub', 'details', 'recommendations', 'category', 'genre', 'search-results', 'browse-list', 'staff-filmography', 'sports'];
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

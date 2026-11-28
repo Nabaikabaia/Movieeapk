@@ -15,7 +15,7 @@ export const CONTENT_PROVIDERS = [
   { name: 'Pluto TV', host: 'api.nabeestech.com/pluto', feature: 'Live channels and verified channel streams' },
   { name: 'IPTV directory', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'IPTV channel search, guide metadata, stream links' },
   { name: 'GlobeTV', host: 'movieapi.nabees.online/globetv', feature: 'International channels, countries and categories' },
-  { name: 'Sports', host: 'movieapi.freesrv.com/moviebox/sports', feature: 'Live, upcoming and completed matches' },
+  { name: 'Sports2', host: 'ordered sports source servers', feature: 'Match schedules, full details, news, and available streams' },
   { name: 'Staff filmography', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'Related filmography' },
   { name: 'Subtitles', host: 'caption service', feature: 'Caption lookup for supported streams' },
 ] as const;
@@ -331,9 +331,6 @@ export async function getGlobeChannels() {
   const by = new Map<string,any[]>();
   streams.filter(s=>s.url).forEach(s=>by.set(s.channel,[...(by.get(s.channel)||[]),s]));
   return channels.filter(c=>!c.is_nsfw&&!c.closed&&by.has(c.id)).map(c=>({...c,streams:by.get(c.id)})).sort((x,y)=>x.name.localeCompare(y.name));
-}
-export async function getSports() {
-  const d = await safe('https://movieapi.freesrv.com/moviebox/sports'); return d.matches || {};
 }
 export async function getIptv(query = '') {
   const p = new URLSearchParams({ resource:'channels', limit:'40', ...(query ? { q:query }: {}) });

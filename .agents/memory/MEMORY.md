@@ -1,1 +1,2 @@
 - [Android support target](android-support-target.md) — Moviehub targets Android 7+ across common phone brands; verify OS support separately from CPU architectures.
+- [Sports data policy](sports-data-policy.md) — sports content must come from the live API; cached data is only for offline use and must refresh on revisit.

@@ -8,7 +8,7 @@ content.
 | --- | --- | --- |
 | Nabees rapid-function movie API | Home rails, all catalog categories, genre search, search suggestions, details, cast and recommendations | The title-details response supplies trailer and staff metadata when available. |
 | MovieBox source servers | Movie and series playback, and supported file downloads | Source lookup tries the configured primary server first, then the fallback server if the request fails or returns no playable streams. Results vary by title and episode. |
-| `movieapi.freesrv.com/moviebox/sports` | Dedicated live, upcoming and completed sports fixtures | Match playback is shown when a playable URL is provided. |
+| Sports2 primary and fallback servers | Match schedules, nine sport categories, full match details, news, and available streams | Match playback appears only when the service returns a playable stream. Stream lookup requires a match-page URL; the tested live fixtures did not include one. |
 | Pluto TV | Dedicated Pluto live-channel list and verified playback | The channel is verified when selected; availability varies by channel and region. |
 | IPTV directory and stream proxy | IPTV channel search and playback | Uses the existing public Supabase function and header-aware stream URLs. |
 | GlobeTV | Additional international channels within the IPTV tab | Closed, adult, or unstreamable channels are excluded. |

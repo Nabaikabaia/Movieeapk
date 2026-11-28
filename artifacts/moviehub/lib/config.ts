@@ -27,6 +27,10 @@ export const MOVIEBOX_STREAM_HEADERS = {
   'Sec-Fetch-Mode': 'cors',
   'Sec-Fetch-Dest': 'video',
 };
-export const SPORTS_API = 'https://movieapi.freesrv.com/moviebox/sports';
+// Keep the Sports2 servers ordered: the first is primary and the next is fallback.
+export const SPORTS_API_BASES = [
+  'https://movieapi1.nabeestech.com/sports2',
+  'https://movieapi2.nabeestech.com/sports2',
+] as const;
 export const PLUTO_API = 'https://api.nabeestech.com/pluto';
 export const GLOBETV_API = 'https://movieapi.nabees.online/globetv';
