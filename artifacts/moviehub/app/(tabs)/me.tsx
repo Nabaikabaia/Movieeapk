@@ -12,6 +12,7 @@ import { useDownloads } from '@/lib/Downloads';
 import { useFavorites } from '@/lib/Favorites';
 import { DownloadNetworkPolicy, useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
+import { enableDownloadNotifications, type DownloadNotificationApi } from '@/lib/downloadNotifications';
 
 const NETWORK_CHOICES: Array<{ value: DownloadNetworkPolicy; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { value: 'any', label: 'Any network', icon: 'swap-horizontal-outline' },
@@ -51,27 +52,11 @@ export default function Me() {
     }
     try {
       const Notifications = await import('expo-notifications');
-      let permission = await Notifications.getPermissionsAsync();
-      if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
-      if (!permission.granted) {
+      const permissionGranted = await enableDownloadNotifications(Notifications as unknown as DownloadNotificationApi, Platform.OS);
+      if (!permissionGranted) {
         setNotificationMessage('Allow notifications in Android settings to receive download progress and completion alerts.');
         setShowNotificationSettings(true);
         return;
-      }
-      if (Platform.OS === 'android') {
-        await Notifications.setNotificationChannelAsync('downloads', {
-          name: 'Downloads',
-          importance: Notifications.AndroidImportance.DEFAULT,
-          vibrationPattern: [0, 180, 120, 180],
-        });
-        await Notifications.setNotificationChannelAsync('download-progress', {
-          name: 'Download progress',
-          description: 'Quiet updates as your downloads progress.',
-          importance: Notifications.AndroidImportance.LOW,
-          vibrationPattern: [],
-          enableVibrate: false,
-          sound: null,
-        });
       }
       setDownloadCompleteNotifications(true);
     } catch {

@@ -8,6 +8,7 @@ import * as Sharing from 'expo-sharing';
 import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import { userSafeErrorMessage } from '@/lib/userErrors';
+import { getCompletedLocalFileUri } from '@/lib/downloadSharing';
 
 const PREVIEW_MIN_BYTES = 1024 * 1024;
 const mb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB`
@@ -133,8 +134,8 @@ export default function DownloadsScreen() {
   };
 
   const shareLocalFile = async (item: DownloadItem) => {
-    const uri = item.localUri || item.uri;
-    if (Platform.OS !== 'android' || item.state !== 'complete' || !uri) {
+    const uri = getCompletedLocalFileUri(item, Platform.OS);
+    if (!uri) {
       Alert.alert('Sharing unavailable', 'Only completed downloads can be shared from Android.');
       return;
     }

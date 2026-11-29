@@ -5,6 +5,7 @@ import * as MediaLibrary from 'expo-media-library/next';
 import * as Network from 'expo-network';
 import { Alert, Platform } from 'react-native';
 import { useUserPreferences } from './UserPreferences';
+import { createDownloadNotificationManager, type DownloadNotificationApi } from './downloadNotifications';
 
 export type DownloadMetadata = {
   seriesKey?: string;
@@ -47,8 +48,13 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
    const { preferences, isReady: preferencesReady } = useUserPreferences();
   const [items,setItems]=useState<DownloadItem[]>([]);
   const tasks=useRef(new Map<string,FS.DownloadResumable>());
-   const progressMilestones=useRef(new Map<string,number>());
-   const progressNotificationIds=useRef(new Map<string,string>());
+   const notificationEnabled = useRef(preferences.downloadCompleteNotifications);
+   notificationEnabled.current = preferences.downloadCompleteNotifications;
+   const notificationManager = useMemo(() => createDownloadNotificationManager({
+     platform: Platform.OS,
+     isEnabled: () => notificationEnabled.current,
+     loadNotifications: async () => await import('expo-notifications') as unknown as DownloadNotificationApi,
+   }), []);
   const loaded=useRef(false);
    const blockedAlertShown=useRef(false);
   const replace=useCallback((id:string,fn:(x:DownloadItem)=>DownloadItem)=>setItems(v=>v.map(x=>x.id===id?fn(x):x)),[]);
@@ -80,76 +86,9 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
        return false;
      }
    },[preferences.downloadNetwork,preferencesReady]);
-    const clearProgressNotification=useCallback(async(id:string,resetMilestone=true)=>{
-      const notificationId=progressNotificationIds.current.get(id);
-      progressNotificationIds.current.delete(id);
-      if(resetMilestone)progressMilestones.current.delete(id);
-      if(!notificationId||Platform.OS==='web')return;
-      try{
-        const Notifications=await import('expo-notifications');
-        await Notifications.dismissNotificationAsync(notificationId);
-      }catch{}
-    },[]);
-    const notifyProgress=useCallback(async(item:Pick<DownloadItem,'id'|'title'|'bytes'|'total'>)=>{
-      if(!preferences.downloadCompleteNotifications||Platform.OS!=='android')return;
-      const percent=item.total>0?Math.min(100,Math.floor(item.bytes/item.total*100)):undefined;
-      const milestone=percent===undefined
-        ?item.bytes<25*1024**2?0:item.bytes<100*1024**2?25:item.bytes<300*1024**2?50:75
-        :Math.min(75,Math.floor(percent/25)*25);
-      if(milestone<25||milestone<=(progressMilestones.current.get(item.id)||0))return;
-      try{
-        const Notifications=await import('expo-notifications');
-        const permission=await Notifications.getPermissionsAsync();
-        if(!permission.granted)return;
-        await Notifications.setNotificationChannelAsync('download-progress',{
-          name:'Download progress',
-          description:'Quiet updates as your downloads progress.',
-          importance:Notifications.AndroidImportance.LOW,
-          vibrationPattern:[],
-          enableVibrate:false,
-          sound:null,
-        });
-        const identifier=`moviehub-download-progress-${item.id}`;
-        await Notifications.scheduleNotificationAsync({
-          identifier,
-          content:{
-            title:'Download in progress',
-            body:percent===undefined
-              ?`${item.title} · ${Math.round(item.bytes/1024**2)} MB downloaded`
-              :`${item.title} · ${percent}% downloaded`,
-            data:{screen:'downloads',tab:'downloading',downloadId:item.id},
-            sound:false,
-            sticky:true,
-            autoDismiss:false,
-            priority:Notifications.AndroidNotificationPriority.MIN,
-          },
-          trigger:null,
-        });
-        progressMilestones.current.set(item.id,milestone);
-        progressNotificationIds.current.set(item.id,identifier);
-      }catch{}
-    },[preferences.downloadCompleteNotifications]);
-    const notifyComplete=useCallback(async(title:string,id:string)=>{
-     if(Platform.OS==='web')return;
-     await clearProgressNotification(id);
-     if(!preferences.downloadCompleteNotifications)return;
-     try{
-       const Notifications=await import('expo-notifications');
-       const permission=await Notifications.getPermissionsAsync();
-       if(!permission.granted)return;
-        if(Platform.OS==='android'){
-          await Notifications.setNotificationChannelAsync('downloads',{
-            name:'Downloads',
-            importance:Notifications.AndroidImportance.DEFAULT,
-            vibrationPattern:[0,180,120,180],
-          });
-        }
-       await Notifications.scheduleNotificationAsync({
-          content:{title:'Download complete',body:`${title} is ready to watch.`,data:{screen:'downloads',tab:'downloaded',downloadId:id}},
-         trigger:null,
-       });
-     }catch{}
-    },[clearProgressNotification,preferences.downloadCompleteNotifications]);
+    const clearProgressNotification=notificationManager.clear;
+    const notifyProgress=notificationManager.progress;
+    const notifyComplete=notificationManager.complete;
    useEffect(()=>{blockedAlertShown.current=false;},[preferences.downloadNetwork]);
   useEffect(()=>{ (async()=>{try{const x=await AsyncStorage.getItem(KEY);if(x){const rows:DownloadItem[]=JSON.parse(x);setItems(rows.map(r=>r.state==='downloading'?{...r,state:'paused'}:r));}}catch{} loaded.current=true;})(); },[]);
   useEffect(()=>{if(loaded.current)void AsyncStorage.setItem(KEY,JSON.stringify(items));},[items]);
@@ -196,10 +135,7 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       const item=items.find(x=>x.id===id);
       if(!item||Platform.OS==='web')return;
       if(!(await canDownloadNow()))return;
-      if(!progressMilestones.current.has(id)){
-        const currentPercent=item.total>0?Math.floor(item.bytes/item.total*100):0;
-        progressMilestones.current.set(id,Math.min(75,Math.floor(currentPercent/25)*25));
-      }
+      notificationManager.seedProgress(id,item.bytes,item.total);
       const t=FS.createDownloadResumable(item.sourceUrl,item.uri,{headers:item.requestHeaders},p=>{
         const total=p.totalBytesExpectedToWrite>0?p.totalBytesExpectedToWrite:item.total;
         replace(id,x=>({...x,state:'downloading',bytes:p.totalBytesWritten,total,resumeData:t.savable().resumeData}));
@@ -219,7 +155,7 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         replace(id,x=>({...x,state:'error',error:e?.message||'Resume failed'}));
         void clearProgressNotification(id);
       }
-    },[canDownloadNow,clearProgressNotification,items,notifyComplete,notifyProgress,replace]);
+    },[canDownloadNow,clearProgressNotification,items,notificationManager,notifyComplete,notifyProgress,replace]);
    useEffect(()=>{
      if(Platform.OS==='web'||!preferencesReady||preferences.downloadNetwork==='any')return undefined;
      const enforcePolicy=(network:{type?:Network.NetworkStateType})=>{
@@ -249,7 +185,7 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       const item=items.find(x=>x.id===id);
       if(!item||Platform.OS==='web')return;
       if(!(await canDownloadNow()))return;
-      progressMilestones.current.delete(id);
+      await clearProgressNotification(id);
       try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
       replace(id,x=>({...x,state:'downloading',bytes:0,total:0,resumeData:undefined,localUri:undefined,error:undefined}));
        const task=FS.createDownloadResumable(item.sourceUrl,item.uri,{headers:item.requestHeaders},p=>{
