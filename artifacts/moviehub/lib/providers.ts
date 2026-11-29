@@ -13,7 +13,7 @@ export const CONTENT_PROVIDERS = [
   { name: 'MovieBox sources', host: 'ordered source servers', feature: 'Movie and series source lookups with automatic fallback' },
   { name: 'Nabees search suggestions', host: 'mumubmrvkqcgzidqubcc.supabase.co', feature: 'Search suggestions' },
   { name: 'Pluto TV', host: 'api.nabeestech.com/pluto', feature: 'Live channels and verified channel streams' },
-  { name: 'Sports2', host: 'ordered sports source servers', feature: 'Match schedules, full details, news, and available streams' },
+  { name: 'Nabees Sport4', host: 'ordered sports source servers', feature: 'Live fixtures, leagues, match details, highlights, and direct media streams' },
   { name: 'Staff filmography', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'Related filmography' },
   { name: 'Subtitles', host: 'caption service', feature: 'Caption lookup for supported streams' },
 ] as const;

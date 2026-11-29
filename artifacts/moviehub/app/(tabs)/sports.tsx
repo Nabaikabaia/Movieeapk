@@ -555,6 +555,7 @@ export default function Sports() {
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <FlatList
+        style={styles.matchesList}
         data={visibleMatches}
         keyExtractor={(item) => item.id}
         renderItem={({ item, index }) => (
@@ -568,7 +569,7 @@ export default function Sports() {
         )}
         ListHeaderComponent={listHeader}
         ListEmptyComponent={listEmpty}
-        contentContainerStyle={{ paddingBottom: 135 }}
+        contentContainerStyle={styles.matchesContent}
         showsVerticalScrollIndicator={false}
         initialNumToRender={8}
         maxToRenderPerBatch={8}
@@ -597,6 +598,8 @@ export default function Sports() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  matchesList: { flex: 1 },
+  matchesContent: { flexGrow: 1, paddingBottom: 135 },
   header: { paddingHorizontal: 20, paddingBottom: 8 },
   headerTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   brandMark: { width: 27, height: 27, borderRadius: 9, backgroundColor: '#E41111', alignItems: 'center', justifyContent: 'center' },

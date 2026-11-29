@@ -8,7 +8,6 @@ import {
   Clock3,
   Compass,
   Ellipsis,
-  Flame,
   Home,
   Info,
   Play,
@@ -17,7 +16,6 @@ import {
   Trophy,
   X,
 } from "lucide-react";
-import "./_group.css";
 import "./_sports-hub.css";
 
 type Sport = string;
@@ -48,18 +46,18 @@ type Match = {
   matchPageUrl: string;
 };
 
-type NewsItem = {
+type Highlight = {
   id: string;
   title: string;
   image: string;
-  publishedAt: string;
-  sourceUrl: string;
+  videoUrl: string;
+  duration: string;
 };
 
 const filters: ("All" | MatchStatus)[] = ["All", "Live", "Upcoming", "Results"];
 const SPORTS_API_BASES = [
-  "https://movieapi1.nabeestech.com/sports2",
-  "https://movieapi2.nabeestech.com/sports2",
+  "https://movieapi1.nabeestech.com/sport4",
+  "https://movieapi2.nabeestech.com/sport4",
 ];
 
 function record(value: unknown): ApiObject {
@@ -81,6 +79,9 @@ function normalizeSlug(value: unknown): string {
 
 function unwrap(value: unknown): ApiObject {
   const outer = record(value);
+  if (Number(outer.code) !== 0 && outer.code !== undefined) {
+    throw new Error(text(outer.message, "Sports request failed."));
+  }
   return Object.keys(record(outer.data)).length ? record(outer.data) : outer;
 }
 
@@ -103,31 +104,31 @@ async function fetchSports(path: string, signal?: AbortSignal): Promise<ApiObjec
 }
 
 function statusFromApi(raw: ApiObject): MatchStatus {
-  const status = `${text(raw.shortStatus)} ${text(raw.status)}`;
+  const status = `${text(raw.shortStatus)} ${text(raw.status)}`.toLowerCase();
   const group = Number(raw.statusGroup);
-  if (group === 3 || /\b(live|half|period|quarter|inning|set|overtime)\b/i.test(status)) return "Live";
-  if (group === 4 || /\b(final|full time|ended|finished|result|cancelled|abandoned)\b/i.test(status)) return "Results";
+  if (group === 3 || /match(?:ing|live)|\b(live|half|period|quarter|inning|set|overtime)\b/i.test(status)) return "Live";
+  if (group === 4 || /matchended|\b(final|full time|ended|finished|result|cancelled|abandoned)\b/i.test(status)) return "Results";
   return "Upcoming";
 }
 
-function mapMatch(raw: ApiObject, categories: SportCategory[]): Match | null {
-  const id = text(raw.id || raw.gameId);
+function mapMatch(raw: ApiObject): Match | null {
+  const id = text(raw.id || raw.matchId);
   if (!id) return null;
-  const category = categories.find((item) => item.id === text(raw.sportId))
-    || categories.find((item) => normalizeSlug(item.name) === normalizeSlug(raw.sport));
-  const home = record(raw.home);
-  const away = record(raw.away);
+  const home = record(raw.team1 || raw.home);
+  const away = record(raw.team2 || raw.away);
   const score = record(raw.score);
   const homeScore = home.score ?? score.home;
   const awayScore = away.score ?? score.away;
   const safeColor = (value: unknown) => /^#[\da-f]{3,8}$/i.test(text(value)) ? text(value) : "#586662";
-  const matchPageUrl = [raw.matchPageUrl, raw.matchUrl, raw.pageUrl, raw.url].find((value) => /^https?:\/\//i.test(text(value)));
+  const sport = text(raw.type || raw.sport || raw.sportName, "Sports");
+  const league = typeof raw.league === "string" ? raw.league : text(record(raw.league).name);
+  const startTime = Number(raw.startTime || raw.arrangedTime) || 0;
   return {
     id,
-    sport: category?.name || text(raw.sport, "Sports"),
-    sportSlug: category?.slug || normalizeSlug(raw.sport),
-    competition: text(raw.competition, "Competition"),
-    round: text(raw.roundName || raw.round || raw.groupName),
+    sport,
+    sportSlug: normalizeSlug(sport),
+    competition: text(league || raw.competition || raw.leagueName, "Competition"),
+    round: text(raw.matchRound || raw.roundName || raw.round || raw.groupName),
     status: statusFromApi(raw),
     clock: text(raw.gameTime || raw.preciseGameTime || raw.shortStatus || raw.status),
     home: text(home.name || home.longName || home.shortName, "Home"),
@@ -136,38 +137,42 @@ function mapMatch(raw: ApiObject, categories: SportCategory[]): Match | null {
     awayScore: awayScore === null || awayScore === undefined ? null : text(awayScore),
     homeColor: safeColor(home.color),
     awayColor: safeColor(away.color),
-    startTime: text(raw.startTime),
-    matchPageUrl: text(matchPageUrl),
+    startTime: String(startTime),
+    matchPageUrl: "",
   };
 }
 
-function mapNews(raw: ApiObject, index: number): NewsItem | null {
-  const title = text(raw.title || raw.headline);
+function mapHighlight(raw: ApiObject, index: number): Highlight | null {
+  const title = text(raw.title || raw.name);
   if (!title) return null;
-  const image = typeof raw.image === "string" ? raw.image : text(record(raw.image).url);
-  const sourceUrl = text(raw.sourceUrl || raw.url);
+  const image = typeof raw.cover === "string" ? raw.cover : text(record(raw.cover).url || raw.image);
+  const videoUrl = text(raw.path || raw.videoUrl);
+  const durationValue = Number(raw.duration);
   return {
-    id: text(raw.id || raw.newsId || raw.sourceId, `news-${index + 1}`),
+    id: text(raw.id || raw.matchId, `highlight-${index + 1}`),
     title,
     image: /^https?:\/\//i.test(image) ? image : "",
-    publishedAt: text(raw.publishDate || raw.publishedAt || raw.date || raw.createTime),
-    sourceUrl: /^https?:\/\//i.test(sourceUrl) ? sourceUrl : "",
+    videoUrl: /^https?:\/\//i.test(videoUrl) ? videoUrl : "",
+    duration: Number.isFinite(durationValue) && durationValue > 0
+      ? `${Math.floor(durationValue / 60)}:${String(Math.floor(durationValue % 60)).padStart(2, "0")}`
+      : "",
   };
 }
 
-function localDateString(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function displayNewsDate(value: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString([], { month: "short", day: "numeric" });
+function directMediaUrl(value: unknown): string {
+  const raw = typeof value === "string" ? { url: value } : record(value);
+  const url = text(raw.streamUrl || raw.url || raw.path || raw.src);
+  if (!/^https?:\/\//i.test(url)) return "";
+  try {
+    const parsed = new URL(url);
+    if (/\.(?:html?|php)$/i.test(parsed.pathname)
+      || /\/(?:play|player|watch)(?:\/|$)/i.test(parsed.pathname)
+      || /(?:^|\.)88player\.top$/i.test(parsed.hostname)) return "";
+    const directPath = /\.(?:m3u8|m3u|mp4|m4v|mov|mpd|ism)$/i.test(parsed.pathname);
+    return directPath || Boolean(raw.streamUrl || raw.src) ? url : "";
+  } catch {
+    return "";
+  }
 }
 
 function initials(name: string) {
@@ -186,7 +191,7 @@ export function SportsHub() {
   const [activeNav, setActiveNav] = useState("Sports");
   const [categories, setCategories] = useState<SportCategory[]>([]);
   const [fixtures, setFixtures] = useState<Match[]>([]);
-  const [news, setNews] = useState<NewsItem[]>([]);
+  const [highlights, setHighlights] = useState<Highlight[]>([]);
   const [selectedDetails, setSelectedDetails] = useState<ApiObject | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -198,35 +203,36 @@ export function SportsHub() {
   const loadLiveData = useCallback(async (signal?: AbortSignal) => {
     setRefreshing(true);
     try {
-      const [sportsPayload, gamesPayload, newsPayload] = await Promise.all([
-        fetchSports("sports", signal),
-        fetchSports(`games?date=${localDateString(new Date())}&days=0`, signal),
-        fetchSports("news?limit=8", signal),
+      const [matchesPayload, livePayload, highlightsPayload] = await Promise.all([
+        fetchSports("sports/matches?page=1&perPage=100", signal),
+        fetchSports("sports/live?page=1&perPage=100", signal),
+        fetchSports("sports/highlights", signal).catch(() => fetchSports("sports/aggregate", signal)),
       ]);
-      const nextCategories = list(sportsPayload.sports || sportsPayload.categories)
-        .map((item, index) => ({
-          id: text(item.id, `sport-${index + 1}`),
-          name: text(item.name || item.title, "Sport"),
-          slug: normalizeSlug(item.slug || item.name),
-        }))
-        .filter((item) => item.slug !== "other");
-      const rawMatches = list(gamesPayload.matches || gamesPayload.games);
+      const rawMatches = [...list(matchesPayload.list), ...list(livePayload.list)];
+      const seenMatchIds = new Set<string>();
       const nextMatches = rawMatches
-        .map((item) => mapMatch(item, nextCategories))
+        .map(mapMatch)
         .filter((item): item is Match => !!item)
+        .filter((item) => !seenMatchIds.has(item.id) && Boolean(seenMatchIds.add(item.id)))
         .sort((left, right) => {
           const order = { Live: 0, Upcoming: 1, Results: 2 };
           if (order[left.status] !== order[right.status]) return order[left.status] - order[right.status];
           return left.status === "Results"
-            ? Date.parse(right.startTime) - Date.parse(left.startTime)
-            : Date.parse(left.startTime) - Date.parse(right.startTime);
+            ? Number(right.startTime) - Number(left.startTime)
+            : Number(left.startTime) - Number(right.startTime);
         });
-      const nextNews = list(newsPayload.news || newsPayload.articles)
-        .map(mapNews)
-        .filter((item): item is NewsItem => !!item);
+      const nextCategories = [...new Map(nextMatches.map((match) => [match.sportSlug, {
+        id: match.sportSlug,
+        name: match.sport,
+        slug: match.sportSlug,
+      }])).values()];
+      const rawHighlights = list(highlightsPayload.bannerList || highlightsPayload.highlightList);
+      const nextHighlights = rawHighlights
+        .map(mapHighlight)
+        .filter((item): item is Highlight => !!item);
       setCategories(nextCategories);
       setFixtures(nextMatches);
-      setNews(nextNews);
+      setHighlights(nextHighlights);
       setFeedError("");
     } catch {
       if (!signal?.aborted) setFeedError("Live sports data is temporarily unavailable.");
@@ -256,8 +262,24 @@ export function SportsHub() {
     const controller = new AbortController();
     setDetailsLoading(true);
     setDetailsError("");
-    void fetchSports(`match/details?gameId=${encodeURIComponent(selectedMatch.id)}`, controller.signal)
-      .then(setSelectedDetails)
+    const optional = (path: string): Promise<ApiObject> =>
+      fetchSports(path, controller.signal).catch((): ApiObject => ({}));
+    void Promise.all([
+      fetchSports(`sports/match/${encodeURIComponent(selectedMatch.id)}`, controller.signal),
+      optional(`sports/match/${encodeURIComponent(selectedMatch.id)}/stream`),
+      optional(`sports/match/${encodeURIComponent(selectedMatch.id)}/events`),
+      optional(`sports/match/${encodeURIComponent(selectedMatch.id)}/lineup`),
+      optional(`sports/match/${encodeURIComponent(selectedMatch.id)}/stats`),
+    ])
+      .then(([match, stream, events, lineup, stats]) => {
+        setSelectedDetails({
+          match: match.match || match,
+          stream,
+          events: events.events || [],
+          lineup,
+          stats: stats.periods || [],
+        });
+      })
       .catch(() => {
         if (!controller.signal.aborted) setDetailsError("Match details are temporarily unavailable.");
       })
@@ -282,23 +304,14 @@ export function SportsHub() {
     || fixtures[0]
     || null;
   const selectedDetailMatch = record(selectedDetails?.match);
-  const selectedStreams = [
-    ...(Array.isArray(selectedDetails?.streams) ? selectedDetails.streams : []),
-    ...(Array.isArray(selectedDetails?.sources) ? selectedDetails.sources : []),
-  ]
-    .map((source) => typeof source === "string" ? source : text(record(source).streamUrl || record(source).url || record(source).path || record(source).src))
-    .filter((url) => /^https?:\/\//i.test(url));
-  const homeLineups = list(record(selectedDetailMatch.home).lineups);
-  const awayLineups = list(record(selectedDetailMatch.away).lineups);
-  const missingPlayers = record(selectedDetailMatch.missingPlayers);
-  const predictions = list(selectedDetailMatch.predictions);
-  const topPerformers = list(selectedDetailMatch.topPerformers);
-  const trends = list(selectedDetailMatch.trends);
-  const matchNews = list(selectedDetailMatch.news);
-  const venueValue = selectedDetailMatch.venue;
-  const venueName = typeof venueValue === "string"
-    ? venueValue
-    : text(record(venueValue).name || selectedDetailMatch.stadium);
+  const selectedStreams = [...new Set([
+    directMediaUrl(selectedDetailMatch.playPath),
+    directMediaUrl(record(selectedDetails?.stream).playPath),
+    ...list(selectedDetailMatch.playSource).map(directMediaUrl),
+    ...list(record(selectedDetails?.stream).playSource).map(directMediaUrl),
+  ].filter(Boolean))];
+  const detailEvents = list(selectedDetails?.events);
+  const detailStats = list(selectedDetails?.stats).flatMap((period) => list(period.items));
 
   return (
     <main className="sports-hub-frame relative mx-auto min-h-[100dvh] w-full max-w-[430px] overflow-hidden">
@@ -520,37 +533,36 @@ export function SportsHub() {
         <section className="mt-6 px-4">
           <div className="flex items-end justify-between px-1">
             <div>
-              <p className="text-[9px] font-bold uppercase tracking-[1.7px] text-[#888f8d]">Between the lines</p>
-              <h2 className="mt-1 text-[17px] font-extrabold tracking-[-.5px] text-[#f5f2ea]">From the touchline</h2>
+              <p className="text-[9px] font-bold uppercase tracking-[1.7px] text-[#888f8d]">From the Sport4 feed</p>
+              <h2 className="mt-1 text-[17px] font-extrabold tracking-[-.5px] text-[#f5f2ea]">Highlights & replays</h2>
             </div>
             <button onClick={() => void loadLiveData()} className="pb-1 text-[9px] font-bold uppercase tracking-[.8px] text-[#c6c9c4]">{refreshing ? "Updating…" : "Refresh"} <ChevronRight size={12} className="inline" /></button>
           </div>
           <div className="mt-3 space-y-2.5">
-            {news.map((item) => (
+            {highlights.map((item) => (
               <button
                 key={item.id}
-                disabled={!item.sourceUrl}
-                onClick={() => item.sourceUrl && window.open(item.sourceUrl, "_blank", "noopener,noreferrer")}
+                disabled={!item.videoUrl}
+                onClick={() => item.videoUrl && window.open(item.videoUrl, "_blank", "noopener,noreferrer")}
                 className="flex w-full items-center gap-3 rounded-[17px] border border-white/[.075] bg-[#181d1d] p-3 text-left"
               >
                 {item.image ? (
                   <img src={item.image} alt="" className="h-[58px] w-[58px] shrink-0 rounded-[13px] object-cover" />
                 ) : (
                   <span className="grid h-[58px] w-[58px] shrink-0 place-items-center rounded-[13px] bg-white/[.06]">
-                    <Flame size={20} className="text-white/45" />
+                    <Play size={20} className="text-white/45" />
                   </span>
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[8px] font-extrabold tracking-[1px] text-[#e78b76]">{displayNewsDate(item.publishedAt)}</span>
                   <span className="mt-1 block text-[11px] font-bold leading-[1.35] text-[#f0eee7]">{item.title}</span>
-                  <span className="mt-1 block text-[9px] text-[#858e89]">{item.sourceUrl ? "Read story" : "Story link unavailable"}</span>
+                  <span className="mt-1 block text-[9px] text-[#858e89]">{item.duration || "Replay"}</span>
                 </span>
-                <ChevronRight size={14} className="shrink-0 text-[#77817c]" />
+                <Play size={14} className="shrink-0 text-[#f16b55]" />
               </button>
             ))}
-            {!news.length ? (
+            {!highlights.length ? (
               <p className="rounded-[17px] border border-white/[.075] bg-[#181d1d] p-4 text-[10px] text-[#aeb5b0]">
-                {loading ? "Loading sports news…" : feedError ? feedError : "No news items were returned by the sports feed."}
+                {loading ? "Loading highlights…" : feedError ? feedError : "No highlights are available right now."}
               </p>
             ) : null}
           </div>
@@ -617,13 +629,37 @@ export function SportsHub() {
                   <p className="mt-2 text-[11px] font-bold text-[#f5f2ea]">{selectedMatch.away}</p>
                 </div>
               </div>
-              <p className="mt-4 border-t border-white/[.08] pt-3 text-center text-[10px] text-[#aeb5b0]">{selectedMatch.venue}</p>
+              {text(selectedDetailMatch.venue || selectedDetailMatch.stadium) ? (
+                <p className="mt-4 border-t border-white/[.08] pt-3 text-center text-[10px] text-[#aeb5b0]">
+                  {typeof selectedDetailMatch.venue === "string" ? selectedDetailMatch.venue : text(record(selectedDetailMatch.venue).name || selectedDetailMatch.stadium)}
+                </p>
+              ) : null}
             </div>
-            <p className="mt-4 text-[11px] leading-relaxed text-[#ccd0ca]">{selectedMatch.note}</p>
-            {selectedMatch.stream ? (
-              <button className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-[13px] bg-[#ed4e3c] text-[11px] font-extrabold text-white">
+            {detailEvents.length ? (
+              <div className="mt-4 rounded-[16px] border border-white/[.08] bg-white/[.025] p-3">
+                <p className="mb-2 text-[9px] font-extrabold uppercase tracking-[1px] text-[#c6c9c4]">Match events</p>
+                {detailEvents.slice(0, 5).map((event, index) => (
+                  <p key={text(event.id, `event-${index}`)} className="border-t border-white/[.06] py-2 text-[10px] text-[#d6d8d2]">
+                    {text(event.eventTime || event.time)}′ · {text(event.playerName || record(event.player).name || event.eventType, "Match update")}
+                  </p>
+                ))}
+              </div>
+            ) : null}
+            {detailStats.length ? (
+              <div className="mt-4 rounded-[16px] border border-white/[.08] bg-white/[.025] p-3">
+                <p className="mb-2 text-[9px] font-extrabold uppercase tracking-[1px] text-[#c6c9c4]">Match statistics</p>
+                {detailStats.slice(0, 5).map((stat, index) => (
+                  <p key={text(stat.statCode, `stat-${index}`)} className="flex justify-between border-t border-white/[.06] py-2 text-[10px] text-[#d6d8d2]">
+                    <span>{text(stat.statName || stat.statCode, "Stat")}</span>
+                    <span>{text(stat.homeValue, "—")} · {text(stat.awayValue, "—")}</span>
+                  </p>
+                ))}
+              </div>
+            ) : null}
+            {selectedStreams.length ? (
+              <a href={selectedStreams[0]} target="_blank" rel="noreferrer" className="mt-5 flex h-11 w-full items-center justify-center gap-2 rounded-[13px] bg-[#ed4e3c] text-[11px] font-extrabold text-white">
                 <Play size={15} fill="currentColor" /> Watch live
-              </button>
+              </a>
             ) : (
               <div className="mt-5 flex gap-2.5 rounded-[14px] border border-[#d7aa70]/20 bg-[#d7aa70]/[.07] p-3.5">
                 <Info size={16} className="mt-0.5 shrink-0 text-[#dfb37b]" />
