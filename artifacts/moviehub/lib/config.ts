@@ -33,4 +33,3 @@ export const SPORTS_API_BASES = [
   'https://movieapi2.nabeestech.com/sports2',
 ] as const;
 export const PLUTO_API = 'https://api.nabeestech.com/pluto';
-export const GLOBETV_API = 'https://movieapi.nabees.online/globetv';

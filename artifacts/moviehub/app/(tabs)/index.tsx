@@ -549,7 +549,6 @@ export default function Home() {
         <View style={{ flexDirection: 'row', gap: 9, paddingHorizontal: 16 }}>
           {[
             { icon: 'football-outline', label: 'Sports', path: '/(tabs)/sports' },
-            { icon: 'globe-outline', label: 'IPTV', path: '/(tabs)/iptv' },
             { icon: 'planet-outline', label: 'Pluto TV', path: '/(tabs)/pluto' },
           ].map((item) => (
             <Pressable
@@ -707,7 +706,7 @@ export default function Home() {
                 </Text>
                 <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, lineHeight: 16, marginTop: 4 }}>
                   {tourStep === 0
-                    ? 'Search, downloads, IPTV, Pluto TV and videos on your device are all one tap away.'
+                    ? 'Search, downloads, Pluto TV and videos on your device are all one tap away.'
                     : 'Choose your genres, control adult suggestions, set download rules and manage alerts.'}
                 </Text>
               </View>

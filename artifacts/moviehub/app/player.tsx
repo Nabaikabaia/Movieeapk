@@ -113,7 +113,7 @@ export default function Player() {
   }>();
   const initialUrl = String(params.url || '');
   const mediaKind = String(params.kind || '').toLowerCase();
-  const isLive = params.live === '1' || !!params.channelId || ['live', 'sports', 'iptv', 'globetv', 'pluto'].includes(mediaKind);
+  const isLive = params.live === '1' || !!params.channelId || ['live', 'sports', 'pluto'].includes(mediaKind);
   const routeSources = parsePlayerSources(params.sources);
   const title = String(params.title || 'Now playing');
   const { items: downloadItems, start, updatePlaybackProgress } = useDownloads();

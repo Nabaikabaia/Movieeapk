@@ -58,9 +58,9 @@ const INTRO_SCREENS = [
   {
     eyebrow: '03 / CHANNELS',
     title: 'A little live\nin your lineup.',
-    description: 'Browse live channels and find something worth settling in for.',
+    description: 'Browse Pluto TV live channels and find something worth settling in for.',
     icon: 'radio-outline' as const,
-    detail: 'CHANNELS  ·  ALWAYS ON',
+    detail: 'PLUTO TV  ·  ALWAYS ON',
   },
 ];
 

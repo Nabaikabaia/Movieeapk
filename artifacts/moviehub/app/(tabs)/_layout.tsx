@@ -127,7 +127,7 @@ function FloatingGlassBar({ state, navigation }: any) {
     ? currentRoute
     : 'more';
 
-  const openDestination = (destination: 'downloads' | 'search' | 'iptv' | 'pluto' | 'library' | 'discover') => {
+  const openDestination = (destination: 'downloads' | 'search' | 'pluto' | 'library' | 'discover') => {
     setMoreOpen(false);
     const destinationExists = state.routes.some((route: any) => route.name === destination);
     if (!destinationExists) return;
@@ -216,7 +216,6 @@ export default function TabLayout() {
       <Tabs.Screen name="sports" options={{ title: 'Sports' }} />
       <Tabs.Screen name="downloads" options={{ title: 'Downloads' }} />
       <Tabs.Screen name="me" options={{ title: 'Me' }} />
-      <Tabs.Screen name="iptv" options={{ title: 'IPTV' }} />
       <Tabs.Screen name="pluto" options={{ title: 'Pluto TV' }} />
       <Tabs.Screen name="library" options={{ title: 'My library' }} />
       <Tabs.Screen name="search" options={{ title: 'Search' }} />

@@ -1,20 +1,18 @@
 import {
   MOVIEBOX_STREAM_SOURCE_ENDPOINTS,
   MOVIEBOX_SUBTITLES_API,
+  PLUTO_API,
   SUPABASE_PUBLISHABLE_KEY,
   SUPABASE_URL,
 } from './config';
 import { userSafeErrorMessage } from './userErrors';
 
 export const NABEES_API = 'https://spcytnumhpqpiwfwhycx.supabase.co/functions/v1/rapid-function';
-export const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXJhYmFzZSIsInJlZiI6Imx1ZWZjdWZmY29qeGNxZG1ybmdpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjYyNzQxNDEsImV4cCI6MjA4MTg1MDE0MX0.AeAsdjzttMtweZZWsYbfzm8D_5Kg5bPDveg8Qytzu5w';
 export const CONTENT_PROVIDERS = [
   { name: 'Nabees movie catalogue', host: 'rapid-function', feature: 'Discover, categories, search, details, recommendations, trailers' },
   { name: 'MovieBox sources', host: 'ordered source servers', feature: 'Movie and series source lookups with automatic fallback' },
   { name: 'Nabees search suggestions', host: 'mumubmrvkqcgzidqubcc.supabase.co', feature: 'Search suggestions' },
   { name: 'Pluto TV', host: 'api.nabeestech.com/pluto', feature: 'Live channels and verified channel streams' },
-  { name: 'IPTV directory', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'IPTV channel search, guide metadata, stream links' },
-  { name: 'GlobeTV', host: 'movieapi.nabees.online/globetv', feature: 'International channels, countries and categories' },
   { name: 'Sports2', host: 'ordered sports source servers', feature: 'Match schedules, full details, news, and available streams' },
   { name: 'Staff filmography', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'Related filmography' },
   { name: 'Subtitles', host: 'caption service', feature: 'Caption lookup for supported streams' },
@@ -317,32 +315,13 @@ export async function getSubtitles(movie: Movie, stream: Stream, season = 0, epi
   }
 }
 export async function getPluto() {
-  const d = await safe('https://api.nabeestech.com/pluto/channels');
+  const d = await safe(`${PLUTO_API}/channels`);
   const channels = Array.isArray(d.channels) ? d.channels : [];
   const flagged = (value: unknown) => value === true || value === 1 || value === '1' || value === 'true';
   return channels.filter((channel: any) => !flagged(channel.closed) && !flagged(channel.is_nsfw) && !flagged(channel.nsfw));
 }
-export async function getGlobeCountries() {
-  const d = await safe('https://movieapi.nabees.online/globetv/co'); return d.data || [];
-}
-export async function getGlobeChannels() {
-  const [a,b] = await Promise.all([safe('https://movieapi.nabees.online/globetv/ch'),safe('https://movieapi.nabees.online/globetv/st')]);
-  const channels: any[] = a.data || []; const streams: any[] = b.data || [];
-  const by = new Map<string,any[]>();
-  streams.filter(s=>s.url).forEach(s=>by.set(s.channel,[...(by.get(s.channel)||[]),s]));
-  return channels.filter(c=>!c.is_nsfw&&!c.closed&&by.has(c.id)).map(c=>({...c,streams:by.get(c.id)})).sort((x,y)=>x.name.localeCompare(y.name));
-}
-export async function getIptv(query = '') {
-  const p = new URLSearchParams({ resource:'channels', limit:'40', ...(query ? { q:query }: {}) });
-  const d = await safe(`https://luefcuffcojxcqdmrngi.supabase.co/functions/v1/iptv?${p}`, {headers:{apikey:SUPABASE_ANON_KEY,Authorization:`Bearer ${SUPABASE_ANON_KEY}`}});
-  return d.data || [];
-}
 export async function verifyPluto(id: string) {
-  const d = await safe(`https://api.nabeestech.com/pluto/verify?id=${encodeURIComponent(id)}`);
+  const d = await safe(`${PLUTO_API}/verify?id=${encodeURIComponent(id)}`);
   if (!d.ok || !d.m3u8) throw new Error('This live channel is temporarily offline.');
   return d.m3u8 as string;
-}
-export async function getIptvStream(url: string, ua?: string | null, ref?: string | null) {
-  const p = new URLSearchParams({u:url}); if(ua)p.set('ua',ua);if(ref)p.set('r',ref);
-  return `https://luefcuffcojxcqdmrngi.supabase.co/functions/v1/iptv-stream?${p}`;
 }

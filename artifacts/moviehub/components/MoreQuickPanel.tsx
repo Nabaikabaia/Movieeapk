@@ -20,7 +20,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 
-type Destination = 'downloads' | 'search' | 'iptv' | 'pluto' | 'library' | 'discover';
+type Destination = 'downloads' | 'search' | 'pluto' | 'library' | 'discover';
 
 type MoreQuickPanelProps = {
   visible: boolean;
@@ -35,7 +35,6 @@ const FEATURED_LINKS: Array<{
   icon: keyof typeof Ionicons.glyphMap;
 }> = [
   { destination: 'library', label: 'My library', detail: 'Videos on this device', icon: 'folder-open-outline' },
-  { destination: 'iptv', label: 'IPTV', detail: 'Live channels', icon: 'globe-outline' },
 ];
 
 const QUICK_LINKS: Array<{

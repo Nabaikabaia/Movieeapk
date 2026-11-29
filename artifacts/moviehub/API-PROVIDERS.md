@@ -1,8 +1,7 @@
 # Moviehub content providers
 
-Moviehub uses the same content catalog and live-TV services as the Nabees Stream
-website. Provider errors are surfaced in the app rather than replaced with sample
-content.
+Moviehub uses the Nabees content catalog and Pluto TV for live channels. Provider
+errors are surfaced in the app rather than replaced with sample content.
 
 | Source | App features | Notes |
 | --- | --- | --- |
@@ -10,8 +9,6 @@ content.
 | MovieBox source servers | Movie and series playback, and supported file downloads | Source lookup tries the configured primary server first, then the fallback server if the request fails or returns no playable streams. Results vary by title and episode. |
 | Sports2 primary and fallback servers | Match schedules, nine sport categories, full match details, news, and available streams | Match playback appears only when the service returns a playable stream. Stream lookup requires a match-page URL; the tested live fixtures did not include one. |
 | Pluto TV | Dedicated Pluto live-channel list and verified playback | The channel is verified when selected; availability varies by channel and region. |
-| IPTV directory and stream proxy | IPTV channel search and playback | Uses the existing public Supabase function and header-aware stream URLs. |
-| GlobeTV | Additional international channels within the IPTV tab | Closed, adult, or unstreamable channels are excluded. |
 | MovieBox caption service | Caption lookup for supported streams | Subtitle playback depends on the caption format and Android video player. |
 | Staff filmography | Related-title metadata | Retained as an imported provider; current movie detail pages prioritize cast and recommendations. |
 
