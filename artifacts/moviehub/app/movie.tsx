@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Platform,
   Pressable,
   ScrollView,
@@ -336,7 +337,7 @@ export default function MovieDetails() {
       if (!downloadUrl) throw new Error('This source does not provide a downloadable file.');
       const suffix = isSeries ? ` S${season} E${episode}` : '';
       const languageSuffix = selectedDub ? ` · ${selectedDub.language}` : '';
-      void startDownload(`${title}${suffix}${languageSuffix} · ${stream.quality}p`, downloadUrl, isSeries
+      const started = await startDownload(`${title}${suffix}${languageSuffix} · ${stream.quality}p`, downloadUrl, isSeries
         ? {
             seriesKey: String(subject.subjectId),
             seriesTitle: title,
@@ -346,7 +347,16 @@ export default function MovieDetails() {
             episodeTitle: activeSeason?.episodes.find((item) => item.number === episode)?.title,
           }
         : { posterUrl }, stream.headers);
-      setDownloadNotice(isSeries ? 'Current episode added to Downloads.' : 'Movie added to Downloads.');
+      if (!started) return;
+      const message = isSeries ? 'The episode is downloading.' : 'The movie is downloading.';
+      setDownloadNotice(message);
+      Alert.alert('Download started', message, [
+        { text: 'Keep browsing', style: 'cancel' },
+        {
+          text: 'View Downloads',
+          onPress: () => router.push({ pathname: '/(tabs)/downloads', params: { tab: 'downloading' } }),
+        },
+      ]);
     } catch (error) {
       setActionError(userSafeErrorMessage(error, 'Could not prepare this download. Check your connection and try again.'));
     } finally {
@@ -401,7 +411,7 @@ export default function MovieDetails() {
             || `Episode ${String(episodeNumber).padStart(2, '0')}`;
           const audioLabel = selectedDub ? ` · ${selectedDub.language}` : '';
           const downloadTitle = `${title} S${season} E${episodeNumber} · ${episodeTitle}${audioLabel} · ${stream.quality}p`;
-          void startDownload(downloadTitle, downloadUrl, {
+          const started = await startDownload(downloadTitle, downloadUrl, {
             seriesKey: String(subject.subjectId),
             seriesTitle: title,
             posterUrl,
@@ -409,7 +419,8 @@ export default function MovieDetails() {
             episode: episodeNumber,
             episodeTitle,
           }, stream.headers);
-          queued += 1;
+          if (started) queued += 1;
+          else failedEpisodes.push(episodeNumber);
         }
         setDownloadProgress({ current: Math.min(offset + batch.length, episodeNumbers.length), total: episodeNumbers.length });
       }
@@ -419,6 +430,17 @@ export default function MovieDetails() {
           ? ` ${fallbackEpisodes.length} used another available resolution.`
           : '';
         setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.${fallbackNotice}`);
+        Alert.alert(
+          'Downloads started',
+          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${fallbackNotice}`,
+          [
+            { text: 'Keep browsing', style: 'cancel' },
+            {
+              text: 'View Downloads',
+              onPress: () => router.push({ pathname: '/(tabs)/downloads', params: { tab: 'downloading' } }),
+            },
+          ],
+        );
       }
       if (failedEpisodes.length) {
         setActionError(`${failedEpisodes.length} selected episode${failedEpisodes.length === 1 ? '' : 's'} had no downloadable source.`);

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -35,9 +35,11 @@ export default function Me() {
   const { items: watchHistory } = useWatchHistory();
   const [accountMessage, setAccountMessage] = useState('');
   const [notificationMessage, setNotificationMessage] = useState('');
+  const [showNotificationSettings, setShowNotificationSettings] = useState(false);
 
   const setNotifications = async (enabled: boolean) => {
     setNotificationMessage('');
+    setShowNotificationSettings(false);
     if (!enabled) {
       setDownloadCompleteNotifications(false);
       return;
@@ -51,7 +53,8 @@ export default function Me() {
       let permission = await Notifications.getPermissionsAsync();
       if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
       if (!permission.granted) {
-        setNotificationMessage('Allow notifications in device settings to turn on download alerts.');
+        setNotificationMessage('Allow notifications in Android settings to receive download progress and completion alerts.');
+        setShowNotificationSettings(true);
         return;
       }
       if (Platform.OS === 'android') {
@@ -60,10 +63,19 @@ export default function Me() {
           importance: Notifications.AndroidImportance.DEFAULT,
           vibrationPattern: [0, 180, 120, 180],
         });
+        await Notifications.setNotificationChannelAsync('download-progress', {
+          name: 'Download progress',
+          description: 'Quiet updates as your downloads progress.',
+          importance: Notifications.AndroidImportance.LOW,
+          vibrationPattern: [],
+          enableVibrate: false,
+          sound: null,
+        });
       }
       setDownloadCompleteNotifications(true);
     } catch {
       setNotificationMessage('Could not enable notifications. Try again in device settings.');
+      setShowNotificationSettings(true);
     }
   };
 
@@ -247,16 +259,21 @@ export default function Me() {
         <View style={{ flex: 1 }}>
           <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>Downloads continue in the background</Text>
           <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 4 }}>
-            Android does not need a separate permission for background transfers. Allow notifications below if you want a completion alert.
+            Android does not need a separate permission for background transfers. Enable notifications below for quiet progress updates and a completion alert.
           </Text>
         </View>
       </View>
 
       <View style={{ marginTop: 26, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
         <View style={{ flex: 1 }}>
-          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>Download complete alerts</Text>
-          <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 3 }}>Get a device notification when a movie finishes downloading.</Text>
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>Download notifications</Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 3 }}>Get quiet progress updates and a notification when a video finishes.</Text>
           {notificationMessage ? <Text style={{ color: colors.primary, fontSize: 10, lineHeight: 14, marginTop: 6 }}>{notificationMessage}</Text> : null}
+          {showNotificationSettings ? (
+            <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" accessibilityLabel="Open notification settings" testID="open-notification-settings" style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
+              <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>Open Android settings</Text>
+            </Pressable>
+          ) : null}
         </View>
         <Switch
           value={preferences.downloadCompleteNotifications}

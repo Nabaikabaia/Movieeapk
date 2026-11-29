@@ -98,7 +98,7 @@ export default function FirstRunExperience({
       const enabled = await onEnableDownloadAlerts();
       setAlertMessage(
         enabled
-          ? 'You’ll get an alert when a transfer is complete.'
+          ? 'Quiet progress updates and a completion alert are enabled.'
           : 'No problem. You can turn alerts on later in Me.',
       );
     } catch {
@@ -272,9 +272,9 @@ export default function FirstRunExperience({
                   <Ionicons name="notifications-outline" size={17} color={colors.primary} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>Completion alerts are optional</Text>
+                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>Download alerts are optional</Text>
                   <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, lineHeight: 16, marginTop: 5 }}>
-                    Notification permission only lets us tell you when a download finishes. It does not control whether transfers keep running.
+                    Notifications show quiet progress updates and tell you when a download finishes. They do not control whether transfers keep running.
                   </Text>
                 </View>
               </LinearGradient>
@@ -302,7 +302,7 @@ export default function FirstRunExperience({
               onPress={() => void enableAlerts()}
               disabled={requestingAlerts || downloadAlertsEnabled}
               accessibilityRole="button"
-              accessibilityLabel={downloadAlertsEnabled ? 'Download alerts enabled' : requestingAlerts ? 'Requesting notification permission' : 'Enable download completion alerts'}
+              accessibilityLabel={downloadAlertsEnabled ? 'Download alerts enabled' : requestingAlerts ? 'Requesting notification permission' : 'Enable download alerts'}
               testID="first-run-enable-alerts"
               style={({ pressed }) => ({ flex: 1, minHeight: 54, borderRadius: 19, borderWidth: 1, borderColor: downloadAlertsEnabled ? `${colors.primary}6B` : colors.border, backgroundColor: downloadAlertsEnabled ? `${colors.primary}21` : colors.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, opacity: pressed ? 0.76 : requestingAlerts ? 0.64 : 1 })}
             >
