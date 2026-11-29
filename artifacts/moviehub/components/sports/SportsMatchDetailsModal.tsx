@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useQuery } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
+import MatchAlertButton from '@/components/sports/MatchAlertButton';
 import {
   formatMatchTime,
   getMatchDetail,
@@ -154,12 +155,14 @@ export default function SportsMatchDetailsModal({
   onClose,
   onWatch,
   onNewsPress,
+  apiAvailable,
 }: {
   visible: boolean;
   match: Match | null;
   onClose: () => void;
   onWatch: (stream: SportsStream) => void;
   onNewsPress: (news: SportsNewsItem) => void;
+  apiAvailable: boolean;
 }) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -248,6 +251,18 @@ export default function SportsMatchDetailsModal({
               <Text style={[styles.teamName, { color: colors.foreground }]} numberOfLines={2}>{match.away.name}</Text>
             </View>
           </View>
+
+          {state === 'upcoming' ? (
+            <View style={styles.alertControl}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Match start alert</Text>
+                <Text style={[styles.stateText, { color: colors.mutedForeground }]}>
+                  Uses the live start time and stays on this device.
+                </Text>
+              </View>
+              <MatchAlertButton match={match} apiAvailable={apiAvailable} />
+            </View>
+          ) : null}
 
           <View style={styles.sections}>
             <View style={[styles.streamPanel, { backgroundColor: colors.card, borderColor: colors.border }]}>
@@ -413,6 +428,7 @@ const styles = StyleSheet.create({
   statusDivider: { fontSize: 12 },
   matchTime: { fontFamily: 'Outfit_500Medium', fontSize: 11 },
   scoreboard: { marginHorizontal: 16, paddingHorizontal: 12, paddingVertical: 20, borderRadius: 22, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  alertControl: { marginHorizontal: 16, marginTop: 12, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: 'rgba(228,17,17,.22)', backgroundColor: 'rgba(228,17,17,.06)', flexDirection: 'row', alignItems: 'center', gap: 10 },
   teamColumn: { width: '30%', alignItems: 'center' },
   teamBadge: { width: 48, height: 48, borderRadius: 15, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   teamLogo: { width: 38, height: 38 },

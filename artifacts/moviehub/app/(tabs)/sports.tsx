@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   ActivityIndicator,
@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useColors } from '@/hooks/useColors';
 import { userSafeErrorMessage } from '@/lib/userErrors';
+import { useSportsMatchAlerts } from '@/lib/SportsMatchAlerts';
 import {
   formatMatchTime,
   getMatchState,
@@ -32,6 +33,7 @@ import {
 } from '@/lib/sports';
 import SportsMatchDetailsModal from '@/components/sports/SportsMatchDetailsModal';
 import SportsNewsDetailsModal from '@/components/sports/SportsNewsDetailsModal';
+import MatchAlertButton from '@/components/sports/MatchAlertButton';
 
 type MatchFilter = 'all' | MatchState;
 
@@ -93,11 +95,13 @@ function MatchRow({
   match,
   index,
   categories,
+  apiAvailable,
   onPress,
 }: {
   match: Match;
   index: number;
   categories: SportCategory[];
+  apiAvailable: boolean;
   onPress: () => void;
 }) {
   const colors = useColors();
@@ -106,63 +110,63 @@ function MatchRow({
   const isUpcoming = state === 'upcoming';
   return (
     <Animated.View entering={FadeInDown.delay(Math.min(index, 6) * 35).duration(300)}>
-      <Pressable
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={`Open ${match.home.name} versus ${match.away.name} match details`}
-        style={({ pressed }) => [
-          styles.matchCard,
-          { backgroundColor: colors.card, borderColor: pressed ? colors.primary : colors.border, opacity: pressed ? 0.9 : 1 },
-        ]}
-      >
-        <View style={styles.matchCardTop}>
-          <View style={styles.leagueBlock}>
-            <Text style={[styles.sportEyebrow, { color: colors.mutedForeground }]} numberOfLines={1}>
-              {sportLabel(match.type, categories)}
-            </Text>
-            <Text style={[styles.leagueName, { color: colors.foreground }]} numberOfLines={1}>
-              {match.competition}
-            </Text>
+      <View style={[styles.matchCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <Pressable
+          onPress={onPress}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${match.home.name} versus ${match.away.name} match details`}
+          style={({ pressed }) => [styles.matchCardBody, { opacity: pressed ? 0.82 : 1 }]}
+        >
+          <View style={styles.matchCardTop}>
+            <View style={styles.leagueBlock}>
+              <Text style={[styles.sportEyebrow, { color: colors.mutedForeground }]} numberOfLines={1}>
+                {sportLabel(match.type, categories)}
+              </Text>
+              <Text style={[styles.leagueName, { color: colors.foreground }]} numberOfLines={1}>
+                {match.competition}
+              </Text>
+            </View>
+            <View style={[styles.statePill, { backgroundColor: isLive ? 'rgba(228,17,17,.13)' : colors.secondary }]}>
+              {isLive ? <View style={[styles.liveDot, { backgroundColor: colors.primary }]} /> : null}
+              <Text style={[styles.stateLabel, { color: isLive ? colors.primary : colors.mutedForeground }]}>
+                {isLive ? 'LIVE' : isUpcoming ? 'UPCOMING' : 'RESULT'}
+              </Text>
+            </View>
           </View>
-          <View style={[styles.statePill, { backgroundColor: isLive ? 'rgba(228,17,17,.13)' : colors.secondary }]}>
-            {isLive ? <View style={[styles.liveDot, { backgroundColor: colors.primary }]} /> : null}
-            <Text style={[styles.stateLabel, { color: isLive ? colors.primary : colors.mutedForeground }]}>
-              {isLive ? 'LIVE' : isUpcoming ? 'UPCOMING' : 'RESULT'}
-            </Text>
-          </View>
-        </View>
 
-        <View style={styles.teamsRow}>
-          <View style={styles.team}>
-            <TeamMark team={match.home} />
-            <Text style={[styles.teamName, { color: colors.foreground }]} numberOfLines={2}>{match.home.name}</Text>
+          <View style={styles.teamsRow}>
+            <View style={styles.team}>
+              <TeamMark team={match.home} />
+              <Text style={[styles.teamName, { color: colors.foreground }]} numberOfLines={2}>{match.home.name}</Text>
+            </View>
+            <View style={styles.centerScore}>
+              {isUpcoming ? (
+                <Text style={[styles.vsText, { color: colors.mutedForeground }]}>VS</Text>
+              ) : (
+                <Text style={[styles.scoreText, { color: colors.foreground }]}>{match.score?.display || `${match.score?.home ?? '—'} — ${match.score?.away ?? '—'}`}</Text>
+              )}
+              <Text style={[styles.clockText, { color: isLive ? colors.primary : colors.mutedForeground }]} numberOfLines={1}>
+                {matchClock(match)}
+              </Text>
+            </View>
+            <View style={styles.team}>
+              <TeamMark team={match.away} />
+              <Text style={[styles.teamName, { color: colors.foreground }]} numberOfLines={2}>{match.away.name}</Text>
+            </View>
           </View>
-          <View style={styles.centerScore}>
-            {isUpcoming ? (
-              <Text style={[styles.vsText, { color: colors.mutedForeground }]}>VS</Text>
-            ) : (
-              <Text style={[styles.scoreText, { color: colors.foreground }]}>{match.score?.display || `${match.score?.home ?? '—'} — ${match.score?.away ?? '—'}`}</Text>
-            )}
-            <Text style={[styles.clockText, { color: isLive ? colors.primary : colors.mutedForeground }]} numberOfLines={1}>
-              {matchClock(match)}
-            </Text>
-          </View>
-          <View style={styles.team}>
-            <TeamMark team={match.away} />
-            <Text style={[styles.teamName, { color: colors.foreground }]} numberOfLines={2}>{match.away.name}</Text>
-          </View>
-        </View>
+        </Pressable>
 
         <View style={[styles.matchCardFooter, { borderTopColor: colors.border }]}>
           <Text style={[styles.roundText, { color: colors.mutedForeground }]} numberOfLines={1}>
             {match.roundName || sportLabel(match.type, categories)}
           </Text>
-          <View style={styles.detailsAction}>
+          <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel="Open match center" style={styles.detailsAction}>
             <Text style={[styles.detailsLabel, { color: colors.foreground }]}>Match center</Text>
             <Ionicons name="chevron-forward" size={14} color={colors.mutedForeground} />
-          </View>
+          </Pressable>
+          {isUpcoming ? <MatchAlertButton match={match} apiAvailable={apiAvailable} compact /> : null}
         </View>
-      </Pressable>
+      </View>
     </Animated.View>
   );
 }
@@ -217,6 +221,7 @@ export default function Sports() {
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all');
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [selectedNews, setSelectedNews] = useState<SportsNewsItem | null>(null);
+  const { reconcileMatches } = useSportsMatchAlerts();
 
   const categoriesQuery = useQuery({
     queryKey: ['sports', 'categories'],
@@ -227,8 +232,8 @@ export default function Sports() {
     refetchOnWindowFocus: true,
   });
   const matchesQuery = useQuery({
-    queryKey: ['sports', 'matches', sportFilter],
-    queryFn: ({ signal }) => getMatches(sportFilter === 'all' ? undefined : sportFilter, undefined, signal),
+    queryKey: ['sports', 'matches'],
+    queryFn: ({ signal }) => getMatches(undefined, undefined, signal),
     staleTime: 20_000,
     refetchInterval: 30_000,
     refetchOnMount: 'always',
@@ -247,19 +252,26 @@ export default function Sports() {
 
   const categories = categoriesQuery.data || [];
   const allMatches = matchesQuery.data || [];
+  const hasLiveMatches = matchesQuery.isSuccess
+    && !matchesQuery.isError
+    && matchesQuery.fetchStatus === 'idle';
+  const matchesForSport = useMemo(
+    () => sportFilter === 'all' ? allMatches : allMatches.filter((match) => match.type === sportFilter),
+    [allMatches, sportFilter],
+  );
   const counts = useMemo(() => ({
-    live: allMatches.filter((match) => getMatchState(match) === 'live').length,
-    upcoming: allMatches.filter((match) => getMatchState(match) === 'upcoming').length,
-    completed: allMatches.filter((match) => getMatchState(match) === 'completed').length,
-  }), [allMatches]);
-  const sortedMatches = useMemo(() => [...allMatches].sort((left, right) => {
+    live: matchesForSport.filter((match) => getMatchState(match) === 'live').length,
+    upcoming: matchesForSport.filter((match) => getMatchState(match) === 'upcoming').length,
+    completed: matchesForSport.filter((match) => getMatchState(match) === 'completed').length,
+  }), [matchesForSport]);
+  const sortedMatches = useMemo(() => [...matchesForSport].sort((left, right) => {
     const stateOrder: Record<MatchState, number> = { live: 0, upcoming: 1, completed: 2 };
     const stateDifference = stateOrder[getMatchState(left)] - stateOrder[getMatchState(right)];
     if (stateDifference) return stateDifference;
     const leftTime = Date.parse(left.startTime) || Number(left.startTime) || 0;
     const rightTime = Date.parse(right.startTime) || Number(right.startTime) || 0;
     return getMatchState(left) === 'completed' ? rightTime - leftTime : leftTime - rightTime;
-  }), [allMatches]);
+  }), [matchesForSport]);
   const visibleMatches = useMemo(
     () => sortedMatches.filter((match) => matchFilter === 'all' || getMatchState(match) === matchFilter),
     [sortedMatches, matchFilter],
@@ -274,6 +286,12 @@ export default function Sports() {
   }, [categoriesQuery.refetch, matchesQuery.refetch, newsQuery.refetch]);
   const refreshing = categoriesQuery.isRefetching || matchesQuery.isRefetching || newsQuery.isRefetching;
   const hasFocusedOnce = useRef(false);
+
+  useEffect(() => {
+    if (hasLiveMatches && matchesQuery.data) {
+      void reconcileMatches(matchesQuery.data);
+    }
+  }, [hasLiveMatches, matchesQuery.data, matchesQuery.dataUpdatedAt, reconcileMatches]);
 
   useFocusEffect(useCallback(() => {
     if (hasFocusedOnce.current) refresh();
@@ -399,7 +417,7 @@ export default function Sports() {
       <View style={styles.filterSection}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
           {([
-            ['all', 'All', allMatches.length],
+            ['all', 'All', matchesForSport.length],
             ['live', 'Live', counts.live],
             ['upcoming', 'Upcoming', counts.upcoming],
             ['completed', 'Results', counts.completed],
@@ -494,6 +512,7 @@ export default function Sports() {
             match={item}
             index={index}
             categories={categories}
+            apiAvailable={hasLiveMatches}
             onPress={() => setSelectedMatch(item)}
           />
         )}
@@ -518,6 +537,7 @@ export default function Sports() {
       <SportsMatchDetailsModal
         visible={!!selectedMatch}
         match={selectedMatch}
+        apiAvailable={hasLiveMatches}
         onClose={() => setSelectedMatch(null)}
         onWatch={onWatch}
         onNewsPress={setSelectedNews}
@@ -577,7 +597,8 @@ const styles = StyleSheet.create({
   filterLabel: { fontFamily: 'Outfit_600SemiBold', fontSize: 10 },
   filterCount: { fontFamily: 'Outfit_500Medium', fontSize: 9 },
   fixturesHeading: { marginTop: 17, marginBottom: 10 },
-  matchCard: { marginHorizontal: 15, marginBottom: 9, borderRadius: 18, borderWidth: 1, paddingHorizontal: 13, paddingTop: 12, paddingBottom: 0 },
+  matchCard: { marginHorizontal: 15, marginBottom: 9, borderRadius: 18, borderWidth: 1, paddingBottom: 0, overflow: 'hidden' },
+  matchCardBody: { paddingHorizontal: 13, paddingTop: 12 },
   matchCardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 9 },
   leagueBlock: { flex: 1 },
   sportEyebrow: { fontFamily: 'Outfit_700Bold', fontSize: 8, letterSpacing: 0.8 },
@@ -591,7 +612,7 @@ const styles = StyleSheet.create({
   scoreText: { fontFamily: 'Outfit_800ExtraBold', fontSize: 17, textAlign: 'center' },
   vsText: { fontFamily: 'Outfit_700Bold', fontSize: 13 },
   clockText: { maxWidth: 110, marginTop: 4, fontFamily: 'Outfit_600SemiBold', fontSize: 8, textAlign: 'center' },
-  matchCardFooter: { minHeight: 35, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  matchCardFooter: { minHeight: 42, marginHorizontal: 13, borderTopWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 7 },
   roundText: { flex: 1, fontFamily: 'Outfit_500Medium', fontSize: 9 },
   detailsAction: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   detailsLabel: { fontFamily: 'Outfit_600SemiBold', fontSize: 9 },

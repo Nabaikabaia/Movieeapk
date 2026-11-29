@@ -246,6 +246,20 @@ function parseMatchDate(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+export function getMatchStartDate(match: Pick<Match, 'startTime'>): Date | null {
+  const timestamp = parseMatchDate(match.startTime);
+  if (!timestamp) return null;
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export function canSetMatchStartAlert(match: Match): boolean {
+  const status = `${match.shortStatus} ${match.status}`;
+  return getMatchState(match) === 'upcoming'
+    && !/\b(postponed|delayed|cancelled|canceled|abandoned)\b/i.test(status)
+    && (getMatchStartDate(match)?.getTime() || 0) > Date.now();
+}
+
 function initials(name: string): string {
   return name
     .split(/\s+/)
@@ -342,7 +356,7 @@ export function getMatchState(match: Pick<Match, 'status' | 'shortStatus' | 'sta
   if (match.statusGroup === 1 || /\b(sched(?:uled)?\.?|upcoming|not\s*started|notstart|delayed|postponed)\b/i.test(status)) {
     return 'upcoming';
   }
-  const startAt = parseMatchDate(match.startTime);
+  const startAt = getMatchStartDate(match)?.getTime() || 0;
   return startAt > Date.now() ? 'upcoming' : 'completed';
 }
 
