@@ -77,6 +77,9 @@ jobs:
       - name: Verify signed release manifest and update compatibility
         working-directory: artifacts/moviehub
         run: pnpm run test:updates
+      - name: Test APK metadata verifier
+        working-directory: artifacts/moviehub
+        run: pnpm run test:apk-verifier
       - name: Validate app version and Android version code
         if: github.ref_type == 'tag'
         run: node artifacts/moviehub/scripts/prepare-android-release.mjs validate
@@ -90,6 +93,8 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Verify Android minimum and packaged ARM ABIs
+        run: node artifacts/moviehub/scripts/verify-android-apk.mjs artifacts/moviehub/android/app/build/outputs/apk/release/app-release.apk
       - name: Prepare APK and checksum
         run: |
           mkdir -p generated-artifacts/android
@@ -175,3 +180,30 @@ jobs:
             echo 'It uses Android debug signing and is not production signing. Do not use it for Play Store distribution.'
             echo 'For a durable, versioned release, push a matching vX.Y.Z tag after incrementing app version and android.versionCode.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  install-check:
+    name: Install on Android API ${{ matrix.api-level }}
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [24, 31, 36]
+    steps:
+      - name: Download the universal APK
+        uses: actions/download-artifact@v4
+        with:
+          name: Nabees-Moviehub-Android-${{ github.run_number }}
+          path: generated-artifacts/android
+      - name: Install APK on the Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            adb install -r generated-artifacts/android/Nabees-Moviehub.apk
+            adb shell pm path online.nabees.moviehub

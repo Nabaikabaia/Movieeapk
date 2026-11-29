@@ -8,7 +8,8 @@
     "build": "node scripts/build.js",
     "serve": "node server/serve.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:updates": "node scripts/test-android-release.mjs"
+    "test:updates": "node scripts/test-android-release.mjs",
+    "test:apk-verifier": "node scripts/test-android-apk-verifier.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
@@ -25,6 +26,7 @@
     "create-launch": "0.4.1",
     "expo": "~58.0.16",
     "expo-blur": "~58.0.5",
+    "expo-build-properties": "~58.0.12",
     "expo-constants": "~58.0.16",
     "expo-font": "~58.0.9",
     "expo-glass-effect": "~58.0.4",
