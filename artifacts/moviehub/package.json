@@ -58,6 +58,7 @@
     "@expo-google-fonts/dm-sans": "^0.4.2",
     "@expo-google-fonts/outfit": "^0.4.3",
     "@expo-google-fonts/syne": "^0.4.2",
+    "expo-brightness": "~58.0.3",
     "expo-document-picker": "~58.0.5",
     "expo-file-system": "~58.0.13",
     "expo-keep-awake": "~58.0.4",

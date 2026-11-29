@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
+  Modal,
   Platform,
   PanResponder,
   Pressable,
@@ -7,6 +9,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -14,11 +17,15 @@ import type { GestureResponderEvent } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { VideoView, useVideoPlayer } from 'expo-video';
+import { VideoView, isPictureInPictureSupported, useVideoPlayer } from 'expo-video';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useKeepAwake } from 'expo-keep-awake';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import * as Brightness from 'expo-brightness';
+import * as ScreenOrientation from 'expo-screen-orientation';
+import { File } from 'expo-file-system';
+import * as DocumentPicker from 'expo-document-picker';
 import { useColors } from '@/hooks/useColors';
 import { getStreams, Movie, verifyPluto } from '@/lib/providers';
 import { userSafeErrorMessage } from '@/lib/userErrors';
@@ -27,6 +34,7 @@ import { useQuery } from '@tanstack/react-query';
 import { parseCaptions, CaptionCue } from '@/lib/subtitles';
 import { NabeesOrbitMark } from '@/lib/ui';
 import { MOVIEBOX_STREAM_HEADERS } from '@/lib/config';
+import { RotateToLandscapeButton, SwipeFeedbackOverlay } from '@/components/PlayerEnhancementOverlays';
 
 const speedSteps = [1, 1.25, 1.5, 1.75, 2];
 
@@ -76,6 +84,10 @@ export default function Player() {
   const insets = useSafeAreaInsets();
   const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const isLandscape = viewportWidth > viewportHeight;
+  const viewportWidthRef = useRef(viewportWidth);
+  const viewportHeightRef = useRef(viewportHeight);
+  viewportWidthRef.current = viewportWidth;
+  viewportHeightRef.current = viewportHeight;
   const params = useLocalSearchParams<{
     title?: string;
     episodeTitle?: string;
@@ -126,12 +138,29 @@ export default function Player() {
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
+  const [brightness, setBrightness] = useState(0.5);
+  const [brightnessAvailable, setBrightnessAvailable] = useState(false);
+  const [swipeFeedback, setSwipeFeedback] = useState<'brightness' | 'volume' | null>(null);
+  const [playerNotice, setPlayerNotice] = useState('');
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [controlsLocked, setControlsLocked] = useState(false);
   const [selectedQuality, setSelectedQuality] = useState(String(params.quality || ''));
   const [subtitleUrl, setSubtitleUrl] = useState(String(params.subtitleUrl || ''));
   const [subtitleLanguage, setSubtitleLanguage] = useState(String(params.subtitleLanguage || ''));
+  const [localSubtitleText, setLocalSubtitleText] = useState<string | null>(null);
+  const [nativeSubtitleTracks, setNativeSubtitleTracks] = useState<any[]>([]);
+  const [activeNativeSubtitleId, setActiveNativeSubtitleId] = useState('off');
+  const [subtitleLoadError, setSubtitleLoadError] = useState('');
+  const [subtitleUrlModalOpen, setSubtitleUrlModalOpen] = useState(false);
+  const [subtitleUrlInput, setSubtitleUrlInput] = useState('');
+  const [subtitleUrlError, setSubtitleUrlError] = useState('');
+  const [subtitleFontSize, setSubtitleFontSize] = useState(17);
+  const [subtitleColor, setSubtitleColor] = useState('#ffffff');
+  const [subtitlePosition, setSubtitlePosition] = useState<'bottom' | 'middle' | 'top'>('bottom');
+  const [orientationSupported, setOrientationSupported] = useState(false);
+  const [landscapeLocked, setLandscapeLocked] = useState(false);
+  const pipSupported = Platform.OS !== 'web' && isPictureInPictureSupported();
   const [trackWidth, setTrackWidth] = useState(1);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
@@ -143,7 +172,9 @@ export default function Player() {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const surfaceTapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seekFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const swipeFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastSurfaceTap = useRef<{ at: number; zone: 'left' | 'center' | 'right' } | null>(null);
+  const lastSurfaceGestureEnd = useRef(0);
   const videoViewRef = useRef<VideoView>(null);
   const activeUrlRef = useRef(url);
   const routeSourcesRef = useRef(routeSources);
@@ -157,6 +188,16 @@ export default function Player() {
   const scrubTimeRef = useRef(scrubTime);
   const playerRef = useRef<any>(null);
   const seekStartRef = useRef(0);
+  const surfaceGestureStart = useRef<{ x: number; brightness: number; volume: number; type: 'brightness' | 'volume' } | null>(null);
+  const brightnessRef = useRef(brightness);
+  const volumeRef = useRef(volume);
+  const brightnessOriginalRef = useRef<number | null>(null);
+  const brightnessChangeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const originalOrientationLockRef = useRef<ScreenOrientation.OrientationLock | null>(null);
+  const orientationChangedRef = useRef(false);
+  const brightnessAvailableRef = useRef(brightnessAvailable);
+  const controlsLockedRef = useRef(controlsLocked);
+  const settingsOpenRef = useRef(settingsOpen);
   activeUrlRef.current = url;
   routeSourcesRef.current = routeSources;
   currentTimeRef.current = currentTime;
@@ -164,6 +205,26 @@ export default function Player() {
   trackWidthRef.current = trackWidth;
   isLiveRef.current = isLive;
   scrubTimeRef.current = scrubTime;
+  brightnessRef.current = brightness;
+  volumeRef.current = volume;
+  brightnessAvailableRef.current = brightnessAvailable;
+  controlsLockedRef.current = controlsLocked;
+  settingsOpenRef.current = settingsOpen;
+
+  const applyBrightness = (nextValue: number) => {
+    if (!brightnessAvailableRef.current) return;
+    const next = Math.max(0, Math.min(1, nextValue));
+    brightnessRef.current = next;
+    setBrightness(next);
+    brightnessChangeQueueRef.current = brightnessChangeQueueRef.current
+      .catch(() => undefined)
+      .then(() => Brightness.setBrightnessAsync(next))
+      .catch(() => {
+        brightnessAvailableRef.current = false;
+        setBrightnessAvailable(false);
+        setPlayerNotice('Brightness control is unavailable on this device.');
+      });
+  };
 
   const playerSource = (sourceUrl: string) => isLive
     ? { uri: sourceUrl, contentType: 'hls' as const }
@@ -218,6 +279,7 @@ export default function Player() {
   const player = useVideoPlayer(url ? playerSource(url) : null, (instance) => {
     instance.loop = false;
     instance.keepScreenOnWhilePlaying = true;
+    instance.staysActiveInBackground = pipSupported;
   });
   playerRef.current = player;
   const seekPanResponder = useRef(PanResponder.create({
@@ -251,6 +313,110 @@ export default function Player() {
     },
     onPanResponderTerminate: () => setIsScrubbing(false),
   })).current;
+  const surfaceGestureResponder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponderCapture: (_event, gesture) =>
+      !controlsLockedRef.current &&
+      !settingsOpenRef.current &&
+      Math.abs(gesture.dy) > 14 &&
+      Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.25,
+    onPanResponderGrant: (event, gesture) => {
+      const x = Number.isFinite(event.nativeEvent.locationX) ? event.nativeEvent.locationX : gesture.x0;
+      const type = x < viewportWidthRef.current / 2 ? 'brightness' : 'volume';
+      surfaceGestureStart.current = {
+        x,
+        brightness: brightnessRef.current,
+        volume: volumeRef.current,
+        type,
+      };
+      setControlsVisible(true);
+      setSwipeFeedback(type);
+      setPlayerNotice('');
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const start = surfaceGestureStart.current;
+      if (!start) return;
+      const amount = -gesture.dy / Math.max(1, viewportHeightRef.current) * 0.85;
+      if (start.type === 'volume') {
+        const next = Math.max(0, Math.min(1, start.volume + amount));
+        volumeRef.current = next;
+        setVolume(next);
+      } else if (brightnessAvailableRef.current) {
+        applyBrightness(start.brightness + amount);
+      }
+      if (swipeFeedbackTimer.current) clearTimeout(swipeFeedbackTimer.current);
+    },
+    onPanResponderRelease: () => {
+      if (!surfaceGestureStart.current) return;
+      lastSurfaceGestureEnd.current = Date.now();
+      surfaceGestureStart.current = null;
+      if (swipeFeedbackTimer.current) clearTimeout(swipeFeedbackTimer.current);
+      swipeFeedbackTimer.current = setTimeout(() => setSwipeFeedback(null), 900);
+    },
+    onPanResponderTerminate: () => {
+      surfaceGestureStart.current = null;
+      lastSurfaceGestureEnd.current = Date.now();
+      if (swipeFeedbackTimer.current) clearTimeout(swipeFeedbackTimer.current);
+      swipeFeedbackTimer.current = setTimeout(() => setSwipeFeedback(null), 900);
+    },
+  })).current;
+
+  useEffect(() => {
+    let active = true;
+    void Brightness.isAvailableAsync()
+      .then(async (available) => {
+        if (!active) return;
+        if (!available) {
+          setBrightnessAvailable(false);
+          return;
+        }
+        const initial = await Brightness.getBrightnessAsync();
+        brightnessOriginalRef.current = initial;
+        if (active) {
+          brightnessRef.current = initial;
+          brightnessAvailableRef.current = true;
+          setBrightness(initial);
+          setBrightnessAvailable(true);
+        }
+      })
+      .catch(() => {
+        if (active) setBrightnessAvailable(false);
+      });
+    return () => {
+      active = false;
+      const original = brightnessOriginalRef.current;
+      if (original !== null) {
+        void brightnessChangeQueueRef.current
+          .catch(() => undefined)
+          .then(() => Brightness.setBrightnessAsync(original))
+          .catch(() => undefined);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      ScreenOrientation.supportsOrientationLockAsync(ScreenOrientation.OrientationLock.LANDSCAPE),
+      ScreenOrientation.getOrientationLockAsync(),
+    ]).then(([supported, originalLock]) => {
+      if (!active) return;
+      setOrientationSupported(Platform.OS !== 'web' && supported);
+      originalOrientationLockRef.current = originalLock;
+    }).catch(() => {
+      if (active) setOrientationSupported(false);
+    });
+    return () => {
+      active = false;
+      if (!orientationChangedRef.current) return;
+      const originalLock = originalOrientationLockRef.current;
+      if (originalLock === null || originalLock === ScreenOrientation.OrientationLock.OTHER || originalLock === ScreenOrientation.OrientationLock.UNKNOWN) {
+        void ScreenOrientation.unlockAsync().catch(() => undefined);
+      } else {
+        void ScreenOrientation.lockAsync(originalLock).catch(() => ScreenOrientation.unlockAsync().catch(() => undefined));
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const downloadId = String(params.downloadId || '');
@@ -288,8 +454,17 @@ export default function Player() {
     const audioSub = player.addListener('availableAudioTracksChange', (event) => {
       setAudioTracks(event.availableAudioTracks || []);
     });
+    const subtitlesSub = player.addListener('availableSubtitleTracksChange', (event) => {
+      setNativeSubtitleTracks(event.availableSubtitleTracks || []);
+    });
+    const selectedSubtitleSub = player.addListener('subtitleTrackChange', (event) => {
+      const track = event.subtitleTrack;
+      setActiveNativeSubtitleId(track ? String(track.id || track.label || track.language) : 'off');
+    });
     player.timeUpdateEventInterval = 0.5;
     setAudioTracks(player.availableAudioTracks || []);
+    setNativeSubtitleTracks(player.availableSubtitleTracks || []);
+    setActiveNativeSubtitleId(player.subtitleTrack ? String(player.subtitleTrack.id || player.subtitleTrack.label || player.subtitleTrack.language) : 'off');
     setPlayerStatus(player.status);
     setPlaying(player.playing);
     setDuration(player.duration);
@@ -298,6 +473,8 @@ export default function Player() {
       statusSub.remove();
       playSub.remove();
       audioSub.remove();
+      subtitlesSub.remove();
+      selectedSubtitleSub.remove();
     };
   }, [player, params.downloadId, updatePlaybackProgress]);
 
@@ -307,25 +484,43 @@ export default function Player() {
 
   const requestedAudio = String(params.audio || '');
   useEffect(() => {
+    if (localSubtitleText !== null) {
+      const parsed = parseCaptions(localSubtitleText);
+      setCaptions(parsed);
+      setSubtitleLoading(false);
+      setSubtitleLoadError(parsed.length ? '' : 'No supported SRT or WebVTT captions were found in that file.');
+      return undefined;
+    }
     if (!subtitleUrl) {
       setCaptions([]);
       setSubtitleLoading(false);
+      setSubtitleLoadError('');
       return undefined;
     }
     let cancelled = false;
     setSubtitleLoading(true);
+    setSubtitleLoadError('');
     void fetch(subtitleUrl)
       .then((response) => {
         if (!response.ok) throw new Error('Subtitle download failed');
         return response.text();
       })
       .then((text) => {
-        if (!cancelled) setCaptions(parseCaptions(text));
+        if (!cancelled) {
+          const parsed = parseCaptions(text);
+          setCaptions(parsed);
+          setSubtitleLoadError(parsed.length ? '' : 'No supported SRT or WebVTT captions were found at that address.');
+        }
       })
-      .catch(() => { if (!cancelled) setCaptions([]); })
+      .catch(() => {
+        if (!cancelled) {
+          setCaptions([]);
+          setSubtitleLoadError('Could not load those subtitles. Check the address and try again.');
+        }
+      })
       .finally(() => { if (!cancelled) setSubtitleLoading(false); });
     return () => { cancelled = true; };
-  }, [subtitleUrl]);
+  }, [localSubtitleText, subtitleUrl]);
 
   useEffect(() => {
     if (!requestedAudio || requestedAudio === 'auto' || !audioTracks.length) return;
@@ -355,6 +550,7 @@ export default function Player() {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     if (surfaceTapTimer.current) clearTimeout(surfaceTapTimer.current);
     if (seekFeedbackTimer.current) clearTimeout(seekFeedbackTimer.current);
+    if (swipeFeedbackTimer.current) clearTimeout(swipeFeedbackTimer.current);
   }, []);
 
   const subtitleOptions = [...new Map(
@@ -364,6 +560,18 @@ export default function Player() {
   const bufferedProgress = duration > 0 && Number.isFinite(duration) ? Math.min(1, bufferedTime / duration) : 0;
   const isBuffering = !!url && (playerStatus === 'loading' || playerStatus === 'idle') && !failure;
   const activeCaption = captions.find((cue) => currentTime >= cue.start && currentTime <= cue.end)?.text;
+  const activeVideoTrack = player.videoTrack;
+  const videoDimensions = activeVideoTrack?.size
+    ? `${activeVideoTrack.size.width} × ${activeVideoTrack.size.height}`
+    : 'Not reported by this stream';
+  const videoFormat = activeVideoTrack?.mimeType || 'Not reported by this stream';
+  const streamHost = (() => {
+    try {
+      return new URL(url).hostname;
+    } catch {
+      return isLocal ? 'This device' : 'Not reported';
+    }
+  })();
   const partialStatus = isPartialDownload
     ? activeDownload?.state === 'complete'
       ? `OFFLINE COPY READY · ${formatBytes(activeDownload.bytes || activeDownload.total)}`
@@ -428,10 +636,122 @@ export default function Player() {
   };
 
   const chooseSubtitle = (nextUrl: string, language: string) => {
+    player.subtitleTrack = null;
+    setActiveNativeSubtitleId('off');
     setSubtitleUrl(nextUrl);
     setSubtitleLanguage(language);
+    setLocalSubtitleText(null);
+    setSubtitleLoadError('');
     setSettingsOpen(false);
     revealControls();
+  };
+
+  const chooseNativeSubtitle = (track?: any) => {
+    const trackId = track ? String(track.id || track.label || track.language || 'native') : 'off';
+    player.subtitleTrack = track || null;
+    setActiveNativeSubtitleId(trackId);
+    setSubtitleUrl('');
+    setSubtitleLanguage(track ? String(track.label || track.language || 'Embedded subtitles') : '');
+    setLocalSubtitleText(null);
+    setSubtitleLoadError('');
+    setSettingsOpen(false);
+    revealControls();
+  };
+
+  const importSubtitleFile = async () => {
+    setSubtitleLoadError('');
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/x-subrip', 'text/vtt', 'text/plain'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      if (!/\.(srt|vtt)$/i.test(asset.name)) {
+        setSubtitleLoadError('Choose an SRT or WebVTT subtitle file.');
+        return;
+      }
+      if (asset.size && asset.size > 5 * 1024 * 1024) {
+        setSubtitleLoadError('Subtitle files must be smaller than 5 MB.');
+        return;
+      }
+      setSubtitleLoading(true);
+      const content = await new File(asset.uri).text();
+      const parsed = parseCaptions(content);
+      if (!parsed.length) {
+        setSubtitleLoadError('No supported SRT or WebVTT captions were found in that file.');
+        return;
+      }
+      player.subtitleTrack = null;
+      setActiveNativeSubtitleId('off');
+      setSubtitleUrl('');
+      setSubtitleLanguage(asset.name.replace(/\.(srt|vtt)$/i, ''));
+      setLocalSubtitleText(content);
+      setSubtitleLoadError('');
+      setSettingsOpen(false);
+      revealControls();
+    } catch {
+      setSubtitleLoadError('Could not read that subtitle file. Choose it again and retry.');
+    } finally {
+      setSubtitleLoading(false);
+    }
+  };
+
+  const applySubtitleUrl = () => {
+    const value = subtitleUrlInput.trim();
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Unsupported protocol');
+      setSubtitleUrlError('');
+      player.subtitleTrack = null;
+      setActiveNativeSubtitleId('off');
+      setLocalSubtitleText(null);
+      setSubtitleLanguage(parsed.hostname);
+      setSubtitleUrl(value);
+      setSubtitleUrlModalOpen(false);
+      setSettingsOpen(false);
+      revealControls();
+    } catch {
+      setSubtitleUrlError('Enter a valid http or https subtitle address.');
+    }
+  };
+
+  const rotateToLandscape = async () => {
+    try {
+      if (!orientationSupported) throw new Error('Landscape rotation is not available on this device.');
+      if (originalOrientationLockRef.current === null) {
+        originalOrientationLockRef.current = await ScreenOrientation.getOrientationLockAsync();
+      }
+      await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
+      orientationChangedRef.current = true;
+      setLandscapeLocked(true);
+    } catch {
+      setPlayerNotice('Landscape rotation is not available on this device.');
+      setTimeout(() => setPlayerNotice(''), 2600);
+    }
+  };
+  const restorePlayerOrientation = async () => {
+    try {
+      const originalLock = originalOrientationLockRef.current;
+      if (originalLock === null || originalLock === ScreenOrientation.OrientationLock.OTHER || originalLock === ScreenOrientation.OrientationLock.UNKNOWN) {
+        await ScreenOrientation.unlockAsync();
+      } else {
+        await ScreenOrientation.lockAsync(originalLock);
+      }
+      orientationChangedRef.current = false;
+      setLandscapeLocked(false);
+    } catch {
+      setPlayerNotice('Could not restore the previous screen orientation.');
+      setTimeout(() => setPlayerNotice(''), 2600);
+    }
+  };
+  const enterPictureInPicture = async () => {
+    try {
+      await videoViewRef.current?.startPictureInPicture();
+    } catch {
+      setPlayerNotice('Picture-in-picture is not available right now.');
+      setTimeout(() => setPlayerNotice(''), 2600);
+    }
   };
 
   const chooseSpeed = (nextSpeed: number) => {
@@ -453,6 +773,7 @@ export default function Player() {
   };
   const handleVideoSurfaceTap = (event: GestureResponderEvent) => {
     if (controlsLocked) return;
+    if (Date.now() - lastSurfaceGestureEnd.current < 360) return;
     if (settingsOpen) {
       setSettingsOpen(false);
       return;
@@ -528,9 +849,9 @@ export default function Player() {
           contentFit="contain"
           surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
           nativeControls={false}
-          fullscreenOptions={{ enable: true }}
-          allowsPictureInPicture
-          startsPictureInPictureAutomatically={Platform.OS !== 'web'}
+          fullscreenOptions={{ enable: true, orientation: 'default', keepFullscreenOnPiPStop: 'autoEnter' }}
+          allowsPictureInPicture={pipSupported}
+          startsPictureInPictureAutomatically={pipSupported}
           onPictureInPictureStart={() => {
             setControlsVisible(false);
             setSettingsOpen(false);
@@ -540,11 +861,17 @@ export default function Player() {
       )}
 
       {!!url ? (
-        <Pressable
-          accessibilityLabel={controlsVisible ? 'Hide player controls' : 'Show player controls'}
-          onPress={handleVideoSurfaceTap}
+        <View
+          {...surfaceGestureResponder.panHandlers}
+          pointerEvents="box-none"
           style={StyleSheet.absoluteFill}
-        />
+        >
+          <Pressable
+            accessibilityLabel={controlsVisible ? 'Hide player controls' : 'Show player controls'}
+            onPress={handleVideoSurfaceTap}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
       ) : null}
       {!!url ? (
         <Pressable
@@ -607,6 +934,13 @@ export default function Player() {
               <Text numberOfLines={1} style={styles.title}>{title}</Text>
               <Text numberOfLines={1} style={styles.subtitle}>{partialStatus}</Text>
             </View>
+            {orientationSupported && (!isLandscape || landscapeLocked) ? (
+              <RotateToLandscapeButton
+                isPortrait={!isLandscape}
+                isLandscapeLocked={landscapeLocked}
+                onPress={() => void (landscapeLocked ? restorePlayerOrientation() : rotateToLandscape())}
+              />
+            ) : null}
               <Pressable onPress={() => { setSettingsOpen(true); revealControls(); }} accessibilityLabel={`Video quality ${selectedQuality || 'automatic'}`} style={({ pressed }) => [styles.qualityBadge, pressed && styles.pressed]}>
               <Text style={styles.qualityBadgeText}>
                 {routeSources.length > 1
@@ -699,19 +1033,140 @@ export default function Player() {
                 {!audioTracks.length ? <Text style={styles.settingsHint}>Using the audio included with this stream.</Text> : null}
 
                 <Text style={styles.settingSection}>SUBTITLES</Text>
-                <Pressable onPress={() => chooseSubtitle('', '')} style={styles.settingOption}>
+                <Pressable onPress={() => chooseNativeSubtitle()} style={styles.settingOption}>
                   <Text style={styles.settingOptionLabel}>Off</Text>
-                  {!subtitleUrl ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
+                  {!subtitleUrl && localSubtitleText === null && activeNativeSubtitleId === 'off' ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
                 </Pressable>
+                {nativeSubtitleTracks.map((track, index) => {
+                  const id = String(track.id || track.label || track.language || `native-${index}`);
+                  const label = String(track.label || track.name || track.language || `Embedded subtitle ${index + 1}`);
+                  return (
+                    <Pressable key={`native-${id}`} onPress={() => chooseNativeSubtitle(track)} style={styles.settingOption}>
+                      <Text numberOfLines={1} style={styles.settingOptionLabel}>{label}</Text>
+                      {activeNativeSubtitleId === id ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
+                    </Pressable>
+                  );
+                })}
                 {subtitleOptions.map((subtitle) => (
                   <Pressable key={subtitle.url} onPress={() => chooseSubtitle(subtitle.url, subtitle.language)} style={styles.settingOption}>
                     <Text numberOfLines={1} style={styles.settingOptionLabel}>{subtitle.language || 'Subtitles'}</Text>
-                    {subtitleUrl === subtitle.url ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
+                    {subtitleUrl === subtitle.url && activeNativeSubtitleId === 'off' ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
                   </Pressable>
                 ))}
-                {!subtitleOptions.length ? <Text style={styles.settingsHint}>No separate subtitle tracks were listed for this source.</Text> : null}
+                {localSubtitleText !== null ? (
+                  <View style={styles.settingOption}>
+                    <Text numberOfLines={1} style={styles.settingOptionLabel}>{subtitleLanguage || 'Imported subtitle file'}</Text>
+                    <Ionicons name="checkmark" size={16} color={colors.primary} />
+                  </View>
+                ) : null}
+                {!subtitleOptions.length && !nativeSubtitleTracks.length ? <Text style={styles.settingsHint}>No subtitle tracks were listed for this source. You can import a file or use a subtitle URL.</Text> : null}
+
+                <View style={styles.subtitleImportActions}>
+                  <Pressable
+                    onPress={() => void importSubtitleFile()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Import subtitle file"
+                    style={({ pressed }) => [styles.subtitleImportButton, pressed && styles.pressed]}
+                  >
+                    <Ionicons name="folder-open-outline" size={16} color="#fff" />
+                    <Text style={styles.subtitleImportLabel}>Choose file</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => { setSubtitleUrlInput(subtitleUrl); setSubtitleUrlError(''); setSubtitleUrlModalOpen(true); }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Enter subtitle URL"
+                    style={({ pressed }) => [styles.subtitleImportButton, pressed && styles.pressed]}
+                  >
+                    <Ionicons name="link-outline" size={16} color="#fff" />
+                    <Text style={styles.subtitleImportLabel}>Subtitle URL</Text>
+                  </Pressable>
+                </View>
+                <Text style={styles.settingsHint}>SRT and WebVTT files are supported.</Text>
+                {!!subtitleLoadError ? <Text style={styles.subtitleError}>{subtitleLoadError}</Text> : null}
+
+                <Text style={styles.settingSection}>SUBTITLE STYLE</Text>
+                <Text style={styles.settingsHint}>Style controls apply to imported and URL captions. Embedded tracks use native formatting.</Text>
+                <View style={styles.subtitleStyleRow}>
+                  <Text style={styles.settingOptionLabel}>Text size</Text>
+                  <View style={styles.subtitleSizeControl}>
+                    <Pressable onPress={() => setSubtitleFontSize((size) => Math.max(12, size - 1))} accessibilityRole="button" accessibilityLabel="Decrease subtitle text size" style={styles.subtitleStyleButton}>
+                      <Ionicons name="remove" size={16} color="#fff" />
+                    </Pressable>
+                    <Text style={styles.subtitleSizeValue}>{subtitleFontSize}</Text>
+                    <Pressable onPress={() => setSubtitleFontSize((size) => Math.min(28, size + 1))} accessibilityRole="button" accessibilityLabel="Increase subtitle text size" style={styles.subtitleStyleButton}>
+                      <Ionicons name="add" size={16} color="#fff" />
+                    </Pressable>
+                  </View>
+                </View>
+                <Text style={styles.settingsHint}>Text color</Text>
+                <View style={styles.choiceWrap}>
+                  {[
+                    { label: 'White', value: '#ffffff' },
+                    { label: 'Yellow', value: '#ffe66d' },
+                    { label: 'Cyan', value: '#8be9fd' },
+                  ].map((option) => (
+                    <Pressable
+                      key={option.value}
+                      onPress={() => setSubtitleColor(option.value)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${option.label} subtitles`}
+                      accessibilityState={{ selected: subtitleColor === option.value }}
+                      style={[styles.subtitleColorChoice, subtitleColor === option.value && styles.subtitleColorChoiceActive]}
+                    >
+                      <View style={[styles.subtitleColorSwatch, { backgroundColor: option.value }]} />
+                      <Text style={styles.choiceLabel}>{option.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text style={styles.settingsHint}>Caption position</Text>
+                <View style={styles.choiceWrap}>
+                  {(['bottom', 'middle', 'top'] as const).map((position) => (
+                    <Pressable
+                      key={position}
+                      onPress={() => setSubtitlePosition(position)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: subtitlePosition === position }}
+                      style={[styles.choicePill, subtitlePosition === position && styles.choicePillActive]}
+                    >
+                      <Text style={[styles.choiceLabel, subtitlePosition === position && styles.choiceLabelActive]}>
+                        {position[0].toUpperCase() + position.slice(1)}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <Text style={styles.settingSection}>SCREEN BRIGHTNESS</Text>
+                <View style={styles.subtitleStyleRow}>
+                  <Text style={styles.settingOptionLabel}>{brightnessAvailable ? `${Math.round(brightness * 100)}%` : 'Unavailable'}</Text>
+                  <View style={styles.subtitleSizeControl}>
+                    <Pressable
+                      onPress={() => applyBrightness(brightness - 0.1)}
+                      disabled={!brightnessAvailable}
+                      accessibilityRole="button"
+                      accessibilityLabel="Decrease screen brightness"
+                      style={[styles.subtitleStyleButton, !brightnessAvailable && styles.disabledControl]}
+                    >
+                      <Ionicons name="remove" size={16} color="#fff" />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => applyBrightness(brightness + 0.1)}
+                      disabled={!brightnessAvailable}
+                      accessibilityRole="button"
+                      accessibilityLabel="Increase screen brightness"
+                      style={[styles.subtitleStyleButton, !brightnessAvailable && styles.disabledControl]}
+                    >
+                      <Ionicons name="add" size={16} color="#fff" />
+                    </Pressable>
+                  </View>
+                </View>
+                <Text style={styles.settingsHint}>
+                  {brightnessAvailable
+                    ? 'Adjusts this app’s screen brightness and restores the previous level when you leave the player.'
+                    : 'Screen brightness adjustment is not available on this device.'}
+                </Text>
 
                 <Text style={styles.settingSection}>VOLUME</Text>
+                <Text style={styles.volumeLimitLabel}>{Math.round(volume * 100)}% · available range 0–100%</Text>
                 <View style={styles.volumeRow}>
                   <Pressable onPress={() => setVolume((value) => Math.max(0, Number((value - 0.1).toFixed(1))))} accessibilityLabel="Lower volume" style={styles.volumeButton}>
                     <Ionicons name="volume-low-outline" size={17} color="#fff" />
@@ -723,6 +1178,24 @@ export default function Player() {
                     <Ionicons name="volume-high-outline" size={17} color="#fff" />
                   </Pressable>
                 </View>
+                <Text style={styles.settingsHint}>This player safely supports up to 100%. It cannot amplify audio to 200%; use your device volume buttons for more control.</Text>
+
+                <Text style={styles.settingSection}>VIDEO INFORMATION</Text>
+                <View style={styles.infoRow}><Text style={styles.infoLabel}>Status</Text><Text style={styles.infoValue}>{playerStatus === 'readyToPlay' ? 'Ready' : playerStatus}</Text></View>
+                <View style={styles.infoRow}><Text style={styles.infoLabel}>Resolution</Text><Text numberOfLines={1} style={styles.infoValue}>{videoDimensions}</Text></View>
+                <View style={styles.infoRow}><Text style={styles.infoLabel}>Format</Text><Text numberOfLines={1} style={styles.infoValue}>{videoFormat}</Text></View>
+                <View style={styles.infoRow}><Text style={styles.infoLabel}>Stream</Text><Text numberOfLines={1} style={styles.infoValue}>{streamHost}</Text></View>
+                <View style={styles.infoRow}><Text style={styles.infoLabel}>Duration</Text><Text style={styles.infoValue}>{isLive ? 'Live stream' : formatTime(duration)}</Text></View>
+
+                <Text style={styles.settingSection}>PICTURE-IN-PICTURE</Text>
+                {pipSupported ? (
+                  <Pressable onPress={() => void enterPictureInPicture()} accessibilityRole="button" accessibilityLabel="Open video in picture-in-picture" style={styles.settingOption}>
+                    <Text style={styles.settingOptionLabel}>Open floating player</Text>
+                    <Ionicons name="open-outline" size={16} color="#fff" />
+                  </Pressable>
+                ) : (
+                  <Text style={styles.settingsHint}>Picture-in-picture is not supported on this device.</Text>
+                )}
               </ScrollView>
             </Animated.View>
           ) : null}
@@ -834,7 +1307,7 @@ export default function Player() {
                   <Ionicons name={volume > 0 ? 'volume-high-outline' : 'volume-mute-outline'} size={18} color="#fff" />
                 </Pressable>
                 <Pressable onPress={() => { setSettingsOpen((open) => !open); revealControls(); }} accessibilityLabel="Open playback settings" testID="player-settings" style={({ pressed }) => [styles.actionButton, settingsOpen && styles.actionButtonActive, pressed && styles.pressed]}>
-                  <Ionicons name="options-outline" size={18} color="#fff" />
+                  <Ionicons name="flash-outline" size={18} color="#fff" />
                 </Pressable>
                 <Pressable onPress={() => { setControlsLocked(true); setControlsVisible(false); }} accessibilityLabel="Lock player controls" testID="player-lock" style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}>
                   <Ionicons name="lock-closed-outline" size={17} color="#fff" />
@@ -860,13 +1333,64 @@ export default function Player() {
         </Animated.View>
       ) : null}
 
+      <SwipeFeedbackOverlay
+        visible={!!swipeFeedback && !controlsLocked}
+        type={swipeFeedback || 'volume'}
+        percent={swipeFeedback === 'brightness' && !brightnessAvailable ? undefined : (swipeFeedback === 'brightness' ? brightness : volume) * 100}
+        limitationNote={swipeFeedback === 'brightness' && !brightnessAvailable ? 'Brightness adjustment is not available on this device.' : undefined}
+      />
+      {!!playerNotice && controlsVisible && !controlsLocked ? (
+        <View pointerEvents="none" style={styles.playerNoticeWrap}>
+          <Text style={styles.playerNotice}>{playerNotice}</Text>
+        </View>
+      ) : null}
+
+      <Modal
+        visible={subtitleUrlModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSubtitleUrlModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.subtitleModalBackdrop}
+        >
+          <View style={styles.subtitleModalCard}>
+            <Text style={styles.settingsTitle}>Add subtitles from a URL</Text>
+            <Text style={styles.settingsSubtitle}>Use a direct SRT or WebVTT file address.</Text>
+            <TextInput
+              value={subtitleUrlInput}
+              onChangeText={(value) => { setSubtitleUrlInput(value); setSubtitleUrlError(''); }}
+              placeholder="https://example.com/subtitles.vtt"
+              placeholderTextColor="rgba(255,255,255,.4)"
+              keyboardType="url"
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Subtitle file URL"
+              style={styles.subtitleUrlInput}
+              returnKeyType="done"
+              onSubmitEditing={applySubtitleUrl}
+            />
+            {!!subtitleUrlError ? <Text style={styles.subtitleError}>{subtitleUrlError}</Text> : null}
+            <View style={styles.subtitleModalActions}>
+              <Pressable onPress={() => setSubtitleUrlModalOpen(false)} style={[styles.subtitleModalButton, styles.subtitleModalCancel]}>
+                <Text style={styles.subtitleModalButtonLabel}>Cancel</Text>
+              </Pressable>
+              <Pressable onPress={applySubtitleUrl} style={[styles.subtitleModalButton, styles.subtitleModalApply]}>
+                <Text style={styles.subtitleModalButtonLabel}>Use subtitles</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
       {subtitleLoading ? (
-        <View pointerEvents="none" style={[styles.captionWrap, { bottom: controlsVisible ? 152 : 62 }]}>
-          <Text style={styles.captionText}>Loading {subtitleLanguage || 'subtitles'}…</Text>
+        <View pointerEvents="none" style={[styles.captionWrap, subtitlePosition === 'top' ? { top: insets.top + 86 } : subtitlePosition === 'middle' ? styles.captionMiddle : { bottom: controlsVisible ? 152 : 62 }]}>
+          <Text style={[styles.captionText, { color: subtitleColor, fontSize: subtitleFontSize, lineHeight: subtitleFontSize + 7 }]}>Loading {subtitleLanguage || 'subtitles'}…</Text>
         </View>
       ) : activeCaption ? (
-        <View pointerEvents="none" style={[styles.captionWrap, { bottom: controlsVisible ? 152 : 62 }]}>
-          <Text style={styles.captionText}>{activeCaption}</Text>
+        <View pointerEvents="none" style={[styles.captionWrap, subtitlePosition === 'top' ? { top: insets.top + 86 } : subtitlePosition === 'middle' ? styles.captionMiddle : { bottom: controlsVisible ? 152 : 62 }]}>
+          <Text style={[styles.captionText, { color: subtitleColor, fontSize: subtitleFontSize, lineHeight: subtitleFontSize + 7 }]}>{activeCaption}</Text>
         </View>
       ) : null}
     </View>
@@ -903,10 +1427,26 @@ const styles = StyleSheet.create({
   settingOption: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 12, borderRadius: 13, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,.07)' },
   settingOptionLabel: { color: '#fff', fontFamily: 'Outfit_500Medium', fontSize: 11 },
   settingsHint: { color: 'rgba(255,255,255,.54)', fontFamily: 'Outfit_400Regular', fontSize: 10, lineHeight: 15, marginHorizontal: 10, marginTop: 3 },
+  subtitleImportActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
+  subtitleImportButton: { minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 13, borderRadius: 14, borderWidth: 1, borderColor: 'rgba(255,255,255,.18)', backgroundColor: 'rgba(255,255,255,.08)' },
+  subtitleImportLabel: { color: '#fff', fontFamily: 'Outfit_600SemiBold', fontSize: 11 },
+  subtitleError: { color: '#ffb8b8', fontFamily: 'Outfit_500Medium', fontSize: 11, lineHeight: 16, marginHorizontal: 10, marginTop: 8 },
+  subtitleStyleRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10 },
+  subtitleSizeControl: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  subtitleStyleButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,.1)', alignItems: 'center', justifyContent: 'center' },
+  disabledControl: { opacity: 0.42 },
+  subtitleSizeValue: { minWidth: 22, color: '#fff', fontFamily: 'Outfit_600SemiBold', fontSize: 12, textAlign: 'center' },
+  subtitleColorChoice: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,.18)', backgroundColor: 'rgba(255,255,255,.075)' },
+  subtitleColorChoiceActive: { borderColor: 'rgba(255,255,255,.65)', backgroundColor: 'rgba(228,17,17,.2)' },
+  subtitleColorSwatch: { width: 12, height: 12, borderRadius: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,.55)' },
+  volumeLimitLabel: { color: '#fff', fontFamily: 'Outfit_600SemiBold', fontSize: 12, marginHorizontal: 10, marginBottom: 6 },
   volumeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 5, paddingVertical: 2 },
   volumeButton: { width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(255,255,255,.1)', borderWidth: 1, borderColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center' },
   volumeTrack: { flex: 1, height: 5, borderRadius: 3, backgroundColor: 'rgba(255,255,255,.2)', overflow: 'hidden' },
   volumeFill: { height: '100%', borderRadius: 3 },
+  infoRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,.08)' },
+  infoLabel: { color: 'rgba(255,255,255,.58)', fontFamily: 'Outfit_500Medium', fontSize: 10 },
+  infoValue: { flexShrink: 1, color: '#fff', fontFamily: 'Outfit_500Medium', fontSize: 10, textAlign: 'right' },
   centerDock: { minHeight: 120, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
   centerDockLandscape: { minHeight: 108 },
   centerControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24, paddingHorizontal: 10 },
@@ -952,7 +1492,18 @@ const styles = StyleSheet.create({
   seekFeedbackLeft: { left: '17%' },
   seekFeedbackRight: { right: '17%' },
   seekFeedbackLabel: { color: 'rgba(255,255,255,.82)', fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: .6 },
+  playerNoticeWrap: { position: 'absolute', top: '58%', left: 22, right: 22, alignItems: 'center', zIndex: 7 },
+  playerNotice: { overflow: 'hidden', color: '#fff', fontFamily: 'Outfit_500Medium', fontSize: 12, lineHeight: 17, textAlign: 'center', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 14, backgroundColor: 'rgba(16,18,22,.88)', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)' },
+  subtitleModalBackdrop: { flex: 1, justifyContent: 'center', padding: 22, backgroundColor: 'rgba(0,0,0,.74)' },
+  subtitleModalCard: { width: '100%', maxWidth: 440, alignSelf: 'center', padding: 20, borderRadius: 22, backgroundColor: '#18191d', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)' },
+  subtitleUrlInput: { minHeight: 50, marginTop: 18, paddingHorizontal: 13, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,.2)', color: '#fff', fontFamily: 'Outfit_400Regular', fontSize: 12, backgroundColor: 'rgba(255,255,255,.06)' },
+  subtitleModalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 9, marginTop: 18 },
+  subtitleModalButton: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 14 },
+  subtitleModalCancel: { backgroundColor: 'rgba(255,255,255,.1)' },
+  subtitleModalApply: { backgroundColor: '#b81119' },
+  subtitleModalButtonLabel: { color: '#fff', fontFamily: 'Outfit_600SemiBold', fontSize: 11 },
   captionWrap: { position: 'absolute', left: 22, right: 22, alignItems: 'center', zIndex: 6 },
+  captionMiddle: { top: '48%' },
   captionText: { overflow: 'hidden', color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 17, lineHeight: 24, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 6, backgroundColor: 'rgba(0,0,0,.78)', textShadowColor: 'rgba(0,0,0,.85)', textShadowOffset: { width: 1, height: 1 }, textShadowRadius: 3 },
   bufferText: { color: 'rgba(255,255,255,.76)', fontFamily: 'Outfit_600SemiBold', fontSize: 13, textAlign: 'center' },
   errorCard: { maxWidth: 320, alignItems: 'center', gap: 10, padding: 24, borderRadius: 20, backgroundColor: 'rgba(18,18,21,.92)' },
