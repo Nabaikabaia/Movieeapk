@@ -35,6 +35,7 @@ import { findMovies, getMovies, isAdultContent, Movie } from '@/lib/providers';
 import { getMovieGenreSlugs, selectDailyMovie } from '@/lib/personalizedRecommendations';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
+import { getTourAnchors, subscribeToTourAnchors, type TourAnchorFrame } from '@/lib/FirstRunTourAnchors';
 import { PersonalizedRails } from '@/components/PersonalizedRails';
 import { NabeesOrbitMark, Problem, Rail, RailSkeleton } from '@/lib/ui';
 
@@ -188,7 +189,10 @@ export default function Home() {
   const { preferences, isReady, setAppTourComplete } = useUserPreferences();
   const { items: watchHistory, isReady: watchHistoryReady } = useWatchHistory();
   const [tourStep, setTourStep] = useState(0);
-  const { width: screenWidth } = useWindowDimensions();
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourCardLayout, setTourCardLayout] = useState({ width: 0, height: 0 });
+  const [tourAnchors, setTourAnchors] = useState<Map<string, TourAnchorFrame>>(() => getTourAnchors());
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [activeCategoryCount, setActiveCategoryCount] = useState(3);
   const [refreshingHome, setRefreshingHome] = useState(false);
   const [carouselPosition, setCarouselPosition] = useState(0);
@@ -491,8 +495,77 @@ export default function Home() {
     router.push({ pathname: '/(tabs)/discover', params: { genre: slug } } as any);
   const openCategory = (slug: string) =>
     router.push({ pathname: '/(tabs)/discover', params: { slug } } as any);
-  const showFirstRunTour = isReady && preferences.onboardingComplete && !preferences.appTourComplete;
-  const finishTour = () => setAppTourComplete(true);
+  const tourSteps = [
+    {
+      target: 'discover',
+      icon: 'compass-outline' as const,
+      title: 'Explore the catalogue',
+      description: 'Browse films and series by genre, collection and mood in Explore.',
+    },
+    {
+      target: 'sports',
+      icon: 'trophy-outline' as const,
+      title: 'Catch live sports',
+      description: 'Find live sports coverage and replays in Sports.',
+    },
+    {
+      target: 'more',
+      icon: 'ellipsis-horizontal-circle-outline' as const,
+      title: 'More, one tap away',
+      description: 'Open More for downloads, search and videos on this device. Pluto TV is your live-channel destination.',
+    },
+    {
+      target: 'me',
+      icon: 'person-circle-outline' as const,
+      title: 'Make Moviehub yours',
+      description: 'Manage preferences, parental controls and download settings in Me.',
+    },
+  ];
+  const tourTarget = tourSteps[tourStep]?.target ?? tourSteps[0].target;
+  const targetFrame = tourAnchors.get(tourTarget);
+  const showFirstRunTour = tourOpen && !!targetFrame;
+  const finishTour = () => {
+    setTourOpen(false);
+    setAppTourComplete(true);
+  };
+
+  useEffect(() => {
+    if (isReady && preferences.onboardingComplete && !preferences.appTourComplete) {
+      setTourOpen(true);
+    }
+  }, [isReady, preferences.appTourComplete, preferences.onboardingComplete]);
+
+  useEffect(() => {
+    setTourAnchors(getTourAnchors());
+    return subscribeToTourAnchors((route, frame) => {
+      setTourAnchors((current) => {
+        const next = new Map(current);
+        next.set(route, frame);
+        return next;
+      });
+    });
+  }, []);
+
+  const reopenTour = () => {
+    setTourStep(0);
+    setTourOpen(true);
+  };
+  const holePadding = 7;
+  const holeLeft = Math.max(0, (targetFrame?.x ?? 0) - holePadding);
+  const holeTop = Math.max(0, (targetFrame?.y ?? 0) - holePadding);
+  const holeWidth = (targetFrame?.width ?? 0) + holePadding * 2;
+  const holeHeight = (targetFrame?.height ?? 0) + holePadding * 2;
+  const holeRight = Math.min(screenWidth, holeLeft + holeWidth);
+  const holeBottom = Math.min(screenHeight, holeTop + holeHeight);
+  const tourCardWidth = Math.min(400, screenWidth - 24);
+  const tourCardLeft = Math.max(16, Math.min(
+    (targetFrame?.x ?? screenWidth / 2) + (targetFrame?.width ?? 0) / 2 - tourCardLayout.width / 2,
+    screenWidth - tourCardLayout.width - 16,
+  ));
+  const tourCardTop = Math.max(
+    insets.top + 12,
+    holeTop - tourCardLayout.height - 18,
+  );
 
   return (
     <>
@@ -556,6 +629,24 @@ export default function Home() {
               <Ionicons name={item.icon as any} color={colors.foreground} size={19} />
             </Pressable>
           ))}
+          <Pressable
+            onPress={reopenTour}
+            accessibilityRole="button"
+            accessibilityLabel="Open the quick tour"
+            testID="open-quick-tour"
+            style={{
+              width: 42,
+              height: 42,
+              borderRadius: 22,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.border,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Ionicons name="help-circle-outline" color={colors.foreground} size={19} />
+          </Pressable>
         </View>
       </View>
 
@@ -798,56 +889,123 @@ export default function Home() {
         statusBarTranslucent
         onRequestClose={finishTour}
       >
-        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,.78)' }}>
-          <View style={{ position: 'absolute', left: 0, right: 0, bottom: insets.bottom + 76, alignItems: 'center' }}>
-            <View style={{ width: 1, height: 24, backgroundColor: 'rgba(255,255,255,.55)' }} />
-            <View style={{ width: 8, height: 8, borderRadius: 5, backgroundColor: colors.primary, marginTop: -2 }} />
+        {targetFrame ? (
+          <View style={{ flex: 1 }} accessibilityViewIsModal>
+            <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: holeTop, backgroundColor: 'rgba(0,0,0,.78)' }} />
+            <View pointerEvents="none" style={{ position: 'absolute', top: holeTop, left: 0, width: holeLeft, height: holeBottom - holeTop, backgroundColor: 'rgba(0,0,0,.78)' }} />
+            <View pointerEvents="none" style={{ position: 'absolute', top: holeTop, left: holeRight, right: 0, height: holeBottom - holeTop, backgroundColor: 'rgba(0,0,0,.78)' }} />
+            <View pointerEvents="none" style={{ position: 'absolute', top: holeBottom, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,.78)' }} />
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: holeLeft,
+                top: holeTop,
+                width: holeRight - holeLeft,
+                height: holeBottom - holeTop,
+                borderRadius: 20,
+                borderWidth: 2,
+                borderColor: colors.primary,
+                backgroundColor: 'rgba(255,255,255,.035)',
+              }}
+            />
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: tourCardTop + tourCardLayout.height + 7,
+                left: (targetFrame.x + targetFrame.width / 2) - 1,
+                height: Math.max(0, holeTop - (tourCardTop + tourCardLayout.height + 7)),
+                width: 2,
+                backgroundColor: 'rgba(255,255,255,.72)',
+              }}
+            />
+            <Animated.View
+              key={`tour-${tourStep}`}
+              entering={FadeInDown.duration(250)}
+              style={{
+                position: 'absolute',
+                left: tourCardLeft,
+                top: tourCardTop,
+                width: tourCardWidth,
+                opacity: tourCardLayout.height > 0 ? 1 : 0,
+                padding: 17,
+                borderRadius: 23,
+                backgroundColor: 'rgba(24,24,27,.98)',
+                borderWidth: 1,
+                borderColor: 'rgba(255,255,255,.2)',
+                shadowColor: '#000',
+                shadowOpacity: 0.32,
+                shadowRadius: 18,
+                elevation: 15,
+              }}
+              onLayout={(event) => {
+                const { width, height } = event.nativeEvent.layout;
+                setTourCardLayout((current) => current.width === width && current.height === height
+                  ? current
+                  : { width, height });
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <View style={{ width: 6, height: 6, borderRadius: 4, backgroundColor: colors.primary }} />
+                  <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1.3 }}>
+                    QUICK TOUR · {tourStep + 1} OF {tourSteps.length}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={finishTour}
+                  accessibilityRole="button"
+                  accessibilityLabel="Skip the quick tour"
+                  testID="tour-skip"
+                  hitSlop={8}
+                  style={{ minHeight: 36, minWidth: 46, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>Skip</Text>
+                </Pressable>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, marginTop: 8 }}>
+                <View style={{ width: 42, height: 42, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(228,17,17,.14)' }}>
+                  <Ionicons name={tourSteps[tourStep].icon} size={22} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1, paddingTop: 1 }}>
+                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 16 }}>
+                    {tourSteps[tourStep].title}
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, lineHeight: 16, marginTop: 4 }}>
+                    {tourSteps[tourStep].description}
+                  </Text>
+                </View>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 13 }}>
+                {tourStep > 0 ? (
+                  <Pressable
+                    onPress={() => setTourStep((current) => Math.max(0, current - 1))}
+                    accessibilityRole="button"
+                    accessibilityLabel="Go back one quick tour step"
+                    testID="tour-back"
+                    style={({ pressed }) => ({ minHeight: 44, minWidth: 78, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, borderRadius: 14, borderWidth: 1, borderColor: colors.border, opacity: pressed ? 0.72 : 1 })}
+                  >
+                    <Ionicons name="arrow-back" size={14} color={colors.foreground} />
+                    <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 11 }}>Back</Text>
+                  </Pressable>
+                ) : <View />}
+                <Pressable
+                  onPress={() => tourStep < tourSteps.length - 1 ? setTourStep((current) => current + 1) : finishTour()}
+                  accessibilityRole="button"
+                  accessibilityLabel={tourStep === tourSteps.length - 1 ? 'Finish the quick tour' : 'Show the next quick tour tip'}
+                  testID={tourStep === tourSteps.length - 1 ? 'tour-finish' : 'tour-next'}
+                  style={({ pressed }) => ({ minHeight: 44, minWidth: 106, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 13, borderRadius: 15, backgroundColor: colors.primary, opacity: pressed ? 0.8 : 1 })}
+                >
+                  <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>
+                    {tourStep === tourSteps.length - 1 ? 'Finish' : 'Next'}
+                  </Text>
+                  <Ionicons name={tourStep === tourSteps.length - 1 ? 'checkmark' : 'arrow-forward'} size={15} color={colors.primaryForeground} />
+                </Pressable>
+              </View>
+            </Animated.View>
           </View>
-          <Animated.View
-            key={`tour-${tourStep}`}
-            entering={FadeInDown.duration(250)}
-            style={{ marginHorizontal: 17, marginBottom: insets.bottom + 91, padding: 18, borderRadius: 23, backgroundColor: 'rgba(24,24,27,.98)', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)' }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={{ width: 6, height: 6, borderRadius: 4, backgroundColor: colors.primary }} />
-                <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1.5 }}>
-                  QUICK TOUR · {tourStep + 1} OF 2
-                </Text>
-              </View>
-              <Pressable onPress={finishTour} accessibilityRole="button" accessibilityLabel="Skip the app tour" testID="tour-skip">
-                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', fontSize: 11 }}>Skip</Text>
-              </Pressable>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 }}>
-              <View style={{ width: 43, height: 43, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(228,17,17,.14)' }}>
-                <Ionicons name={tourStep === 0 ? 'ellipsis-horizontal-circle-outline' : 'person-circle-outline'} size={22} color={colors.primary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 16 }}>
-                  {tourStep === 0 ? 'More lives here' : 'Me is your control room'}
-                </Text>
-                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, lineHeight: 16, marginTop: 4 }}>
-                  {tourStep === 0
-                    ? 'Search, downloads, Pluto TV and videos on your device are all one tap away.'
-                    : 'Choose your genres, control adult suggestions, set download rules and manage alerts.'}
-                </Text>
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', marginTop: 16 }}>
-              <Pressable
-                onPress={() => tourStep === 0 ? setTourStep(1) : finishTour()}
-                accessibilityRole="button"
-                accessibilityLabel={tourStep === 0 ? 'Show Me settings tip' : 'Finish the app tour'}
-                testID="tour-next"
-                style={({ pressed }) => ({ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, borderRadius: 15, backgroundColor: colors.primary, opacity: pressed ? 0.8 : 1 })}
-              >
-                <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>{tourStep === 0 ? 'Next' : 'Start exploring'}</Text>
-                <Ionicons name={tourStep === 0 ? 'arrow-forward' : 'checkmark'} size={15} color={colors.primaryForeground} />
-              </Pressable>
-            </View>
-          </Animated.View>
-        </View>
+        ) : null}
       </Modal>
     </>
   );

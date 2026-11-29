@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Tabs } from 'expo-router';
 import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,6 +12,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import MoreQuickPanel from '@/components/MoreQuickPanel';
+import { publishTourAnchor } from '@/lib/FirstRunTourAnchors';
 
 const tabItems = [
   { route: 'index', href: '/', label: 'Home', icon: 'home-outline' },
@@ -44,7 +45,22 @@ function FloatingTabItem({
 }) {
   const colors = useColors();
   const router = useRouter();
+  const anchorRef = useRef<React.ComponentRef<typeof View>>(null);
+  const { width, height } = useWindowDimensions();
   const selection = useSharedValue(focused ? 1 : 0);
+
+  const measureAnchor = () => {
+    anchorRef.current?.measureInWindow((x, y, measuredWidth, measuredHeight) => {
+      if (measuredWidth > 0 && measuredHeight > 0) {
+        publishTourAnchor(route, { x, y, width: measuredWidth, height: measuredHeight });
+      }
+    });
+  };
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(measureAnchor);
+    return () => cancelAnimationFrame(frame);
+  }, [route, width, height]);
 
   useEffect(() => {
     selection.value = withSpring(focused ? 1 : 0, { damping: 16, stiffness: 210 });
@@ -71,49 +87,51 @@ function FloatingTabItem({
   };
 
   return (
-    <Pressable
-      onPress={press}
-      onLongPress={() => navigation?.emit?.({ type: 'tabLongPress', target: routeKey })}
-      accessibilityRole={onSpecialPress ? 'button' : 'tab'}
-      accessibilityState={{ selected: focused }}
-      accessibilityLabel={label}
-      style={{ flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' }}
-      testID={`tab-${route}`}
-    >
-      <Animated.View
-        style={[
-          motion,
-          {
-            width: '100%',
-            minHeight: 54,
-            borderRadius: 22,
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 2,
-            backgroundColor: focused ? 'rgba(228,17,17,.16)' : 'transparent',
-          },
-        ]}
+    <View ref={anchorRef} collapsable={false} onLayout={measureAnchor} style={{ flex: 1, minWidth: 0 }} testID={`tour-target-${route}`}>
+      <Pressable
+        onPress={press}
+        onLongPress={() => navigation?.emit?.({ type: 'tabLongPress', target: routeKey })}
+        accessibilityRole={onSpecialPress ? 'button' : 'tab'}
+        accessibilityState={{ selected: focused }}
+        accessibilityLabel={label}
+        style={{ flex: 1, minWidth: 0, alignItems: 'center', justifyContent: 'center' }}
+        testID={`tab-${route}`}
       >
-        <Animated.View style={iconMotion}>
-          <Ionicons
-            name={icon as any}
-            size={20}
-            color={focused ? colors.primary : 'rgba(255,255,255,.64)'}
-          />
-        </Animated.View>
-        <Text
-          numberOfLines={1}
-          style={{
-            maxWidth: '100%',
-            color: focused ? colors.foreground : 'rgba(255,255,255,.62)',
-            fontFamily: focused ? 'Outfit_600SemiBold' : 'Outfit_500Medium',
-            fontSize: 9.5,
-          }}
+        <Animated.View
+          style={[
+            motion,
+            {
+              width: '100%',
+              minHeight: 54,
+              borderRadius: 22,
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 2,
+              backgroundColor: focused ? 'rgba(228,17,17,.16)' : 'transparent',
+            },
+          ]}
         >
-          {label}
-        </Text>
-      </Animated.View>
-    </Pressable>
+          <Animated.View style={iconMotion}>
+            <Ionicons
+              name={icon as any}
+              size={20}
+              color={focused ? colors.primary : 'rgba(255,255,255,.64)'}
+            />
+          </Animated.View>
+          <Text
+            numberOfLines={1}
+            style={{
+              maxWidth: '100%',
+              color: focused ? colors.foreground : 'rgba(255,255,255,.62)',
+              fontFamily: focused ? 'Outfit_600SemiBold' : 'Outfit_500Medium',
+              fontSize: 9.5,
+            }}
+          >
+            {label}
+          </Text>
+        </Animated.View>
+      </Pressable>
+    </View>
   );
 }
 
