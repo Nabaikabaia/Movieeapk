@@ -9,35 +9,12 @@ import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { getCompletedLocalFileUri } from '@/lib/downloadSharing';
+import { getEpisodeIdentity, groupEpisodesBySeries } from '@/lib/downloadEpisodes';
 
 const PREVIEW_MIN_BYTES = 1024 * 1024;
 const mb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB`
   : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(0)} MB`
     : n >= 1024 ? `${(n / 1024).toFixed(0)} KB` : `${Math.max(0, n)} B`;
-
-type EpisodeIdentity = {
-  seriesKey: string;
-  seriesTitle: string;
-  season?: number;
-  episode?: number;
-  episodeTitle?: string;
-};
-
-export function getEpisodeIdentity(item: DownloadItem): EpisodeIdentity | null {
-  if (item.seriesKey && item.seriesTitle) {
-    return { seriesKey: item.seriesKey, seriesTitle: item.seriesTitle, season: item.season, episode: item.episode, episodeTitle: item.episodeTitle };
-  }
-  const match = item.title.match(/^(.*?)\s+S(\d+)\s+E(\d+)\s*·\s*([^·]*)/i);
-  if (!match) return null;
-  const seriesTitle = match[1].trim();
-  return {
-    seriesKey: `legacy:${seriesTitle.toLowerCase()}`,
-    seriesTitle,
-    season: Number(match[2]),
-    episode: Number(match[3]),
-    episodeTitle: match[4].trim() || undefined,
-  };
-}
 
 function formatTransfer(item: DownloadItem) {
   if (item.state === 'error') return item.error || 'Download failed';
@@ -59,19 +36,7 @@ export default function DownloadsScreen() {
   const activeItems = useMemo(() => items.filter((item) => item.state !== 'complete'), [items]);
   const completedItems = useMemo(() => items.filter((item) => item.state === 'complete'), [items]);
   const visibleItems = tab === 'downloading' ? activeItems : completedItems;
-  const series = useMemo(() => {
-    const groups = new Map<string, { key: string; title: string; posterUrl?: string; items: DownloadItem[] }>();
-    const movies: DownloadItem[] = [];
-    visibleItems.forEach((item) => {
-      const identity = getEpisodeIdentity(item);
-      if (!identity) { movies.push(item); return; }
-      const group = groups.get(identity.seriesKey) || { key: identity.seriesKey, title: identity.seriesTitle, posterUrl: item.posterUrl, items: [] };
-      if (!group.posterUrl && item.posterUrl) group.posterUrl = item.posterUrl;
-      group.items.push(item);
-      groups.set(identity.seriesKey, group);
-    });
-    return { groups: [...groups.values()], movies };
-  }, [visibleItems]);
+  const series = useMemo(() => groupEpisodesBySeries(visibleItems), [visibleItems]);
 
   useEffect(() => {
     if (requestedTab === 'downloaded' || requestedTab === 'downloading') setTab(requestedTab);

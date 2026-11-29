@@ -33,6 +33,7 @@ import { useDownloads } from '@/lib/Downloads';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
 import { Loading, Problem, Rail } from '@/lib/ui';
+import { createViewDownloadsAction } from '@/lib/downloadNavigation';
 
 function buildPlaybackSeasons(input: any[]): PlaybackSeason[] {
   return (Array.isArray(input) ? input : []).map((item: any, index: number) => {
@@ -352,10 +353,7 @@ export default function MovieDetails() {
       setDownloadNotice(message);
       Alert.alert('Download started', message, [
         { text: 'Keep browsing', style: 'cancel' },
-        {
-          text: 'View Downloads',
-          onPress: () => router.push({ pathname: '/(tabs)/downloads', params: { tab: 'downloading' } }),
-        },
+        createViewDownloadsAction((route) => router.push(route as never)),
       ]);
     } catch (error) {
       setActionError(userSafeErrorMessage(error, 'Could not prepare this download. Check your connection and try again.'));
@@ -435,10 +433,7 @@ export default function MovieDetails() {
           `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${fallbackNotice}`,
           [
             { text: 'Keep browsing', style: 'cancel' },
-            {
-              text: 'View Downloads',
-              onPress: () => router.push({ pathname: '/(tabs)/downloads', params: { tab: 'downloading' } }),
-            },
+            createViewDownloadsAction((route) => router.push(route as never)),
           ],
         );
       }
