@@ -18,5 +18,25 @@ exposeLocalhost = true
 [workflows]
 runButton = "Project"
 
+[[workflows.workflow]]
+name = "Project"
+mode = "parallel"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "workflow.run"
+args = "moviehub-typecheck"
+
+[[workflows.workflow]]
+name = "moviehub-typecheck"
+author = "agent"
+
+[[workflows.workflow.tasks]]
+task = "shell.exec"
+args = "pnpm --filter @workspace/moviehub run typecheck"
+
+[workflows.workflow.metadata]
+isValidation = true
+
 [deployment]
 deploymentTarget = "cloudrun"

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   PanResponder,
   Modal,
   Pressable,
@@ -10,10 +11,11 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
+import * as Network from 'expo-network';
 import Animated, {
   Extrapolation,
   FadeInDown,
@@ -30,11 +32,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { GENRES, MOVIE_CATEGORIES } from '@/lib/catalog';
 import { findMovies, getMovies, isAdultContent, Movie } from '@/lib/providers';
+import { getMovieGenreSlugs, selectDailyMovie } from '@/lib/personalizedRecommendations';
 import { useUserPreferences } from '@/lib/UserPreferences';
+import { useWatchHistory } from '@/lib/WatchHistory';
+import { PersonalizedRails } from '@/components/PersonalizedRails';
 import { NabeesOrbitMark, Problem, Rail, RailSkeleton } from '@/lib/ui';
 
 const CAROUSEL_CARD_BUFFER = 10;
 const CAROUSEL_MAX_FLING_CARDS = CAROUSEL_CARD_BUFFER - 2;
+
+function getLocalDayKey(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
 
 type OrbitCardProps = {
   movie: Movie;
@@ -175,12 +184,16 @@ export default function Home() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { preferences, isReady, setAppTourComplete } = useUserPreferences();
+  const { items: watchHistory, isReady: watchHistoryReady } = useWatchHistory();
   const [tourStep, setTourStep] = useState(0);
   const { width: screenWidth } = useWindowDimensions();
   const [activeCategoryCount, setActiveCategoryCount] = useState(3);
   const [refreshingHome, setRefreshingHome] = useState(false);
   const [carouselPosition, setCarouselPosition] = useState(0);
+  const [recommendationDay, setRecommendationDay] = useState(() => getLocalDayKey(new Date()));
+  const hasFocusedHome = useRef(false);
   const carouselTransitioning = useRef(false);
   const carouselMotionToken = useRef(0);
   const carouselGestureOrigin = useRef(0);
@@ -195,14 +208,29 @@ export default function Home() {
       retry: 1,
     })),
   });
-  const preferredGenreQueries = useQueries({
-    queries: preferences.preferredGenres.slice(0, 3).map((slug) => {
+  const recentHistory = useMemo(() => watchHistory.slice(0, 3), [watchHistory]);
+  const recentGenreSlugs = useMemo(
+    () => recentHistory.map(({ movie }) => getMovieGenreSlugs(movie)),
+    [recentHistory],
+  );
+  const recommendationGenreSlugs = useMemo(
+    () => [...new Set([
+      ...preferences.preferredGenres.slice(0, 3),
+      ...recentGenreSlugs.map((slugs) => slugs[0]).filter(Boolean),
+    ])].filter((slug) => GENRES.some((genre) => genre.slug === slug)),
+    [preferences.preferredGenres, recentGenreSlugs],
+  );
+  const recommendationGenreQueries = useQueries({
+    queries: recommendationGenreSlugs.map((slug) => {
       const genre = GENRES.find((item) => item.slug === slug);
       return {
-        queryKey: ['moviehub', 'preferred-genre', slug],
+        queryKey: ['moviehub', 'personalized-genre', slug],
         queryFn: () => findMovies(genre?.query || slug, 1, 10),
-        enabled: !!genre,
+        enabled: !!genre && isReady && watchHistoryReady,
         staleTime: 300_000,
+        refetchOnReconnect: true,
+        refetchOnMount: 'always' as const,
+        retry: 1,
       };
     }),
   });
@@ -223,15 +251,117 @@ export default function Home() {
     ? ((carouselPosition % heroSlides.length) + heroSlides.length) % heroSlides.length
     : 0;
   const hero = heroSlides.length ? heroSlides[carouselIndex] : undefined;
-  const preferredMovies = useMemo(() => {
+  const recommendationRowsByGenre = useMemo(() => new Map(
+    recommendationGenreSlugs.map((slug, index) => [
+      slug,
+      recommendationGenreQueries[index]?.data || [],
+    ]),
+  ), [recommendationGenreQueries, recommendationGenreSlugs]);
+  const watchedIds = useMemo(
+    () => new Set(watchHistory.map((item) => String(item.movie.subjectId))),
+    [watchHistory],
+  );
+  const becauseYouWatched = useMemo(() => recentHistory.map((item, index) => {
+    const genreSlugs = recentGenreSlugs[index] || [];
     const seen = new Set<string>();
-    return preferredGenreQueries.flatMap((query) => query.data || []).filter((movie) => {
-      const id = String(movie.subjectId);
-      if (!id || (preferences.parentalControlsEnabled && isAdultContent(movie)) || seen.has(id)) return false;
-      seen.add(id);
-      return true;
+    const items = genreSlugs.flatMap((slug) => recommendationRowsByGenre.get(slug) || [])
+      .filter((movie) => {
+        const id = String(movie.subjectId);
+        if (
+          !id
+          || !movie.title
+          || watchedIds.has(id)
+          || (preferences.parentalControlsEnabled && isAdultContent(movie))
+          || seen.has(id)
+        ) return false;
+        seen.add(id);
+        return true;
+      })
+      .slice(0, 10);
+    return { title: item.movie.title, items };
+  }).filter((row) => row.items.length > 0), [
+    preferences.parentalControlsEnabled,
+    recentGenreSlugs,
+    recentHistory,
+    recommendationRowsByGenre,
+    watchedIds,
+  ]);
+  const youMayLike = useMemo(() => {
+    const seen = new Set<string>();
+    return recommendationGenreQueries.flatMap((query) => query.data || [])
+      .filter((movie) => {
+        const id = String(movie.subjectId);
+        if (
+          !id
+          || !movie.title
+          || watchedIds.has(id)
+          || (preferences.parentalControlsEnabled && isAdultContent(movie))
+          || seen.has(id)
+        ) return false;
+        seen.add(id);
+        return true;
+      })
+      .slice(0, 12);
+  }, [preferences.parentalControlsEnabled, recommendationGenreQueries, watchedIds]);
+  const dailyCandidates = useMemo(() => [
+    ...youMayLike,
+    ...(categoryQueries[0]?.data || []),
+  ].filter((movie) => !preferences.parentalControlsEnabled || !isAdultContent(movie)), [
+    categoryQueries,
+    preferences.parentalControlsEnabled,
+    youMayLike,
+  ]);
+  const dailyPick = useMemo(
+    () => selectDailyMovie(dailyCandidates, recommendationDay, watchedIds),
+    [dailyCandidates, recommendationDay, watchedIds],
+  );
+  const personalizedLoading = !watchHistoryReady || !isReady
+    || recommendationGenreQueries.some((query) => query.isFetching)
+    || !!categoryQueries[0]?.isFetching;
+  const personalizedProviderFailed = recommendationGenreQueries.some((query) => query.isError)
+    || categoryQueries[0]?.isError === true;
+  const refreshPersonalizedData = useCallback(() => {
+    setRecommendationDay(getLocalDayKey(new Date()));
+    void queryClient.refetchQueries({ queryKey: ['moviehub'], type: 'active' });
+  }, [queryClient]);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const scheduleNextDayCheck = () => {
+      const now = new Date();
+      const nextDay = new Date(now);
+      nextDay.setHours(24, 0, 0, 250);
+      timer = setTimeout(() => {
+        refreshPersonalizedData();
+        scheduleNextDayCheck();
+      }, Math.max(1000, nextDay.getTime() - now.getTime()));
+    };
+    scheduleNextDayCheck();
+    return () => clearTimeout(timer);
+  }, [refreshPersonalizedData]);
+
+  useFocusEffect(useCallback(() => {
+    if (hasFocusedHome.current) refreshPersonalizedData();
+    hasFocusedHome.current = true;
+
+    let wasOnline: boolean | undefined;
+    void Network.getNetworkStateAsync().then((state) => {
+      wasOnline = state.isConnected === true || state.isInternetReachable === true;
+    }).catch(() => undefined);
+    const appStateSubscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshPersonalizedData();
     });
-  }, [preferredGenreQueries, preferences.parentalControlsEnabled]);
+    const networkSubscription = Network.addNetworkStateListener((state) => {
+      const isOnline = state.isConnected === true || state.isInternetReachable === true;
+      if (isOnline && wasOnline === false) refreshPersonalizedData();
+      wasOnline = isOnline;
+    });
+
+    return () => {
+      appStateSubscription.remove();
+      networkSubscription.remove();
+    };
+  }, [refreshPersonalizedData]));
 
   const unlockCarousel = useCallback((token: number) => {
     if (carouselMotionToken.current === token) carouselTransitioning.current = false;
@@ -347,13 +477,14 @@ export default function Home() {
     try {
       const visibleQueries = [
         ...categoryQueries.slice(0, activeCategoryCount),
-        ...preferredGenreQueries,
+        ...recommendationGenreQueries,
       ];
+      setRecommendationDay(getLocalDayKey(new Date()));
       await Promise.all(visibleQueries.map((query) => query.refetch()));
     } finally {
       setRefreshingHome(false);
     }
-  }, [activeCategoryCount, categoryQueries, preferredGenreQueries]);
+  }, [activeCategoryCount, categoryQueries, recommendationGenreQueries]);
   const openMovie = (movie: Movie) =>
     router.push({ pathname: '/movie', params: { id: String(movie.subjectId), detailPath: String(movie.detailPath || '') } });
   const openGenre = (slug: string) =>
@@ -574,25 +705,17 @@ export default function Home() {
         </View>
       </Animated.View>
 
-      {preferredMovies.length ? (
-        <Rail title="Picked for you" items={preferredMovies} onMovie={openMovie} />
-      ) : preferences.preferredGenres.length && preferredGenreQueries.some((query) => query.isLoading) ? (
-        <RailSkeleton title="Picked for you" />
-      ) : !preferences.preferredGenres.length ? (
-        <Pressable
-          onPress={() => router.push('/(tabs)/me' as any)}
-          accessibilityRole="button"
-          testID="set-preferred-genres"
-          style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 17, marginTop: 19, padding: 13, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
-        >
-          <Ionicons name="sparkles-outline" size={19} color={colors.primary} />
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>Tune your recommendations</Text>
-            <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 3 }}>Choose favorite genres in Me.</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
-        </Pressable>
-      ) : null}
+      <PersonalizedRails
+        becauseYouWatched={becauseYouWatched}
+        youMayLike={youMayLike}
+        dailyPick={dailyPick}
+        loading={personalizedLoading}
+        providerFailed={personalizedProviderFailed}
+        hasPersonalSignals={watchHistory.length > 0 || recommendationGenreSlugs.length > 0}
+        onMovie={openMovie}
+        onChooseGenres={() => router.push('/(tabs)/me' as any)}
+        onRetry={() => void refreshCatalog()}
+      />
 
       <View style={{ marginTop: 25 }}>
         <View style={{ paddingHorizontal: 20, marginBottom: 12 }}>
