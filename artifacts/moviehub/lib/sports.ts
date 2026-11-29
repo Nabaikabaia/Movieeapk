@@ -10,6 +10,20 @@ export interface SportCategory {
   slug: SportType;
 }
 
+export interface SportsLeague {
+  id: string;
+  name: string;
+}
+
+export interface SportsHighlight {
+  id: string;
+  title: string;
+  imageUrl: string;
+  videoUrl: string;
+  duration: number;
+  matchId: string;
+}
+
 export interface SportsTeam {
   id: string;
   name: string;
@@ -67,20 +81,6 @@ export interface SportsStat {
   away: string | number | null;
 }
 
-export interface SportsNewsItem {
-  id: string;
-  title: string;
-  imageUrl: string;
-  publishedAt: string;
-  sourceUrl: string;
-  sourceId: string;
-  summary: string;
-}
-
-export interface SportsNewsDetail extends SportsNewsItem {
-  text: string;
-}
-
 export interface MatchDetails {
   match: Match;
   matchupId: string;
@@ -101,17 +101,21 @@ export interface MatchDetails {
   predictions: ApiObject[];
   topPerformers: ApiObject[];
   headToHead: ApiObject[];
-  news: SportsNewsItem[];
+  events: ApiObject[];
+  standings: ApiObject[];
+  odds: ApiObject[];
   flags: ApiObject;
 }
 
 interface SportsApiPayload extends ApiObject {
-  sports?: ApiObject[];
+  list?: ApiObject[];
+  bannerList?: ApiObject[];
+  highlightList?: ApiObject[];
   matches?: ApiObject[];
   match?: ApiObject;
   streams?: unknown;
   sources?: unknown;
-  news?: ApiObject[];
+  events?: ApiObject[];
 }
 
 const REQUEST_TIMEOUT_MS = 9_000;
@@ -141,6 +145,7 @@ function isHttpUrl(value: unknown): value is string {
 
 function parseResponse(value: unknown): SportsApiPayload | null {
   const outer = asObject(value);
+  if (outer.code !== undefined && Number(outer.code) !== 0) return null;
   if (outer.data && typeof outer.data === 'object' && !Array.isArray(outer.data)) {
     return outer.data as SportsApiPayload;
   }
@@ -204,30 +209,18 @@ export function normalizeSportSlug(value: unknown): SportType {
   return slug === 'soccer' ? 'football' : slug || 'other';
 }
 
-function mapCategory(raw: ApiObject): SportCategory | null {
-  const slug = normalizeSportSlug(raw.slug || raw.name);
-  if (!slug || slug === 'other') return null;
-  return {
-    id: asText(raw.id, slug),
-    name: slug === 'football' ? 'Football' : asText(raw.name, slug),
-    slug,
-  };
-}
-
-export async function getSportsCategories(signal?: AbortSignal): Promise<SportCategory[]> {
+export async function getSportsLeagues(signal?: AbortSignal): Promise<SportsLeague[]> {
   const payload = await fetchSports(
-    'sports',
+    'sports/leagues',
     signal,
-    (value) => Array.isArray(value.sports) && value.sports.length > 0,
+    (value) => Array.isArray(value.list),
   );
-  const seen = new Set<string>();
-  return (payload.sports || [])
-    .map(mapCategory)
-    .filter((category): category is SportCategory => {
-      if (!category || seen.has(category.slug)) return false;
-      seen.add(category.slug);
-      return true;
-    });
+  return (payload.list || [])
+    .map((raw) => ({
+      id: asText(raw.id),
+      name: asText(raw.localName || raw.name).trim(),
+    }))
+    .filter((league) => league.id && league.id !== '0' && league.name);
 }
 
 function parseNumeric(value: unknown): number | null {
@@ -276,41 +269,49 @@ function mapTeam(rawValue: unknown, fallback?: SportsTeam, scoreValue?: unknown)
   const formation = raw.formation && typeof raw.formation === 'object'
     ? asText(asObject(raw.formation).name || asObject(raw.formation).code, fallback?.formation || '')
     : asText(raw.formation, fallback?.formation || '');
+  const lineups = Array.isArray(raw.lineups)
+    ? asArray(raw.lineups)
+    : [
+      ...asArray(raw.starters).map((player) => ({
+        ...player,
+        jerseyNumber: player.shirtNumber ?? player.jerseyNumber,
+        status: player.status || 'Starting',
+      })),
+      ...asArray(raw.substitutes || raw.bench).map((player) => ({
+        ...player,
+        jerseyNumber: player.shirtNumber ?? player.jerseyNumber,
+        status: player.status || 'Substitute',
+      })),
+    ];
   return {
     id: asText(raw.id, fallback?.id || ''),
     name,
-    shortName: asText(raw.shortName, fallback?.shortName || initials(name)),
-    logo: isHttpUrl(raw.logo) ? raw.logo : fallback?.logo || '',
+    shortName: asText(raw.shortName || raw.abbreviation, fallback?.shortName || initials(name)),
+    logo: isHttpUrl(raw.logo || raw.avatar || raw.iconUrl) ? asText(raw.logo || raw.avatar || raw.iconUrl) : fallback?.logo || '',
     color: asText(raw.color, fallback?.color || ''),
     score: parseNumeric(scoreValue ?? raw.score) ?? fallback?.score ?? null,
     isWinner: Boolean(raw.isWinner ?? fallback?.isWinner),
     formation,
     lineupStatus: asText(raw.lineupStatus, fallback?.lineupStatus || ''),
-    lineups: asArray(raw.lineups).length ? asArray(raw.lineups) : fallback?.lineups || [],
+    lineups: lineups.length ? lineups : fallback?.lineups || [],
     recentMatchIds: Array.isArray(raw.recentMatchIds)
       ? raw.recentMatchIds.map((id: unknown) => asText(id))
       : fallback?.recentMatchIds || [],
   };
 }
 
-function readMatchPageUrl(...values: unknown[]): string {
-  for (const value of values) {
-    const raw = asObject(value);
-    for (const key of ['matchPageUrl', 'matchUrl', 'pageUrl', 'url']) {
-      if (isHttpUrl(raw[key])) return raw[key];
-    }
-  }
-  return '';
-}
-
 function mapMatch(rawValue: unknown, fallback?: Match): Match {
   const raw = asObject(rawValue);
   const id = asText(raw.id, fallback?.id || '');
-  const sport = asText(raw.sport, fallback?.sport || 'Sports');
+  const homeValue = raw.home || raw.team1;
+  const awayValue = raw.away || raw.team2;
+  const homeRaw = asObject(homeValue);
+  const awayRaw = asObject(awayValue);
+  const sport = asText(raw.sport || raw.type, fallback?.sport || 'Sports');
   const type = normalizeSportSlug(raw.slug || raw.type || sport);
   const rawScore = asObject(raw.score);
-  const homeScore = parseNumeric(rawScore.home ?? asObject(raw.home).score);
-  const awayScore = parseNumeric(rawScore.away ?? asObject(raw.away).score);
+  const homeScore = parseNumeric(rawScore.home ?? homeRaw.score);
+  const awayScore = parseNumeric(rawScore.away ?? awayRaw.score);
   const scoreDisplay = asText(
     rawScore.display,
     homeScore !== null && awayScore !== null ? `${homeScore} - ${awayScore}` : fallback?.score?.display || '',
@@ -323,64 +324,79 @@ function mapMatch(rawValue: unknown, fallback?: Match): Match {
     }
     : fallback?.score || null;
   const flags = asObject(raw.flags);
+  const rawStatus = asText(raw.status, fallback?.status || '');
+  const statusGroup = parseNumeric(raw.statusGroup)
+    ?? (/match(?:ing|live)|in.progress/i.test(rawStatus) ? 3
+      : /matchended|finished|full.time|ended/i.test(rawStatus) ? 4
+        : /matchnot.?start|not.started|scheduled/i.test(rawStatus) ? 1
+          : fallback?.statusGroup ?? null);
+  const shortStatus = asText(
+    raw.shortStatus || raw.timeDesc,
+    statusGroup === 3 ? 'Live' : rawStatus || fallback?.shortStatus || '',
+  );
   return {
     id,
     sportId: asText(raw.sportId, fallback?.sportId || ''),
     sport,
     type,
-    competition: asText(raw.competition, fallback?.competition || 'Sports'),
-    competitionId: asText(raw.competitionId, fallback?.competitionId || ''),
-    roundName: asText(raw.roundName || raw.round || raw.groupName, fallback?.roundName || ''),
-    startTime: asText(raw.startTime, fallback?.startTime || ''),
-    status: asText(raw.status, fallback?.status || ''),
-    shortStatus: asText(raw.shortStatus, fallback?.shortStatus || raw.status || ''),
-    statusGroup: parseNumeric(raw.statusGroup) ?? fallback?.statusGroup ?? null,
-    gameTime: asText(raw.gameTime || raw.preciseGameTime, fallback?.gameTime || ''),
+    competition: asText(raw.competition || raw.league, fallback?.competition || 'Sports'),
+    competitionId: asText(raw.competitionId || raw.leagueId, fallback?.competitionId || ''),
+    roundName: asText(raw.roundName || raw.matchRound || raw.round || raw.groupName, fallback?.roundName || ''),
+    startTime: asText(raw.startTime || raw.arrangedTime, fallback?.startTime || ''),
+    status: rawStatus,
+    shortStatus,
+    statusGroup,
+    gameTime: asText(raw.gameTime || raw.preciseGameTime || raw.timeDesc, fallback?.gameTime || ''),
     score,
-    home: mapTeam(raw.home, fallback?.home, homeScore),
-    away: mapTeam(raw.away, fallback?.away, awayScore),
-    hasLineups: Boolean(raw.hasLineups || flags.hasLineups || fallback?.hasLineups),
+    home: mapTeam(homeValue, fallback?.home, homeScore),
+    away: mapTeam(awayValue, fallback?.away, awayScore),
+    hasLineups: Boolean(raw.hasLineups || flags.hasLineups || homeRaw.formation || awayRaw.formation || fallback?.hasLineups),
     matchupId: asText(raw.matchupId, fallback?.matchupId || ''),
-    matchPageUrl: readMatchPageUrl(raw, fallback),
+    matchPageUrl: asText(raw.matchPageUrl || raw.matchUrl, fallback?.matchPageUrl || ''),
   };
 }
 
 export function getMatchState(match: Pick<Match, 'status' | 'shortStatus' | 'statusGroup' | 'startTime'>): MatchState {
   const status = `${match.shortStatus} ${match.status}`.trim();
-  if (match.statusGroup === 3 || /\b(live|in progress|first half|second half|1st half|2nd half|quarter|period|set \d)\b/i.test(status)) {
+  if (match.statusGroup === 3 || /\b(live|in progress|first half|second half|1st half|2nd half|quarter|period|set \d)\b|match(?:ing|live)/i.test(status)) {
     return 'live';
   }
-  if (match.statusGroup === 4 || /\b(final|full time|ended|finished|result|cancelled|abandoned)\b/i.test(status)) {
+  if (match.statusGroup === 4 || /\b(final|full time|ended|finished|result|cancelled|abandoned)\b|matchended/i.test(status)) {
     return 'completed';
   }
-  if (match.statusGroup === 1 || /\b(sched(?:uled)?\.?|upcoming|not\s*started|notstart|delayed|postponed)\b/i.test(status)) {
+  if (match.statusGroup === 1 || /\b(sched(?:uled)?\.?|upcoming|not\s*started|notstart|delayed|postponed)\b|matchnot.?start/i.test(status)) {
     return 'upcoming';
   }
   const startAt = getMatchStartDate(match)?.getTime() || 0;
   return startAt > Date.now() ? 'upcoming' : 'completed';
 }
 
-function localDateString(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 export async function getMatches(
   sport?: SportType | null,
-  date = localDateString(new Date()),
+  date?: string,
   signal?: AbortSignal,
 ): Promise<Match[]> {
-  const params = new URLSearchParams({ date, days: '0' });
-  if (sport && sport !== 'all') params.set('sport', normalizeSportSlug(sport));
-  const payload = await fetchSports(
-    `games?${params.toString()}`,
-    signal,
-    (value) => Array.isArray(value.matches),
-  );
+  const params = new URLSearchParams({ page: '1', perPage: '100' });
+  if (date) params.set('date', date);
+  const optionalRequest = async (path: string) => {
+    try {
+      return await fetchSports(path, signal, (value) => Array.isArray(value.list));
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return {} as SportsApiPayload;
+    }
+  };
+  const [payload, livePayload] = await Promise.all([
+    fetchSports(`sports/matches?${params.toString()}`, signal, (value) => Array.isArray(value.list)),
+    optionalRequest('sports/live?page=1&perPage=100'),
+  ]);
+  const uniqueMatches = new Map<string, ApiObject>();
+  [...(payload.list || []), ...(livePayload.list || [])].forEach((raw) => {
+    const id = asText(raw.id);
+    if (id) uniqueMatches.set(id, raw);
+  });
   const requestedSport = sport && sport !== 'all' ? normalizeSportSlug(sport) : null;
-  return (payload.matches || [])
+  return [...uniqueMatches.values()]
     .map((raw) => mapMatch(raw))
     .filter((match) => match.id && (!requestedSport || match.type === requestedSport));
 }
@@ -403,7 +419,11 @@ function mapStream(rawValue: unknown, index: number, matchId: string): SportsStr
     const parsed = new URL(urlValue);
     const embedded = parsed.searchParams.get('url') || parsed.searchParams.get('u');
     if (embedded && embedded !== urlValue) return null;
-    if (/\.(?:html?|php)$/i.test(parsed.pathname)) return null;
+    const directMediaPath = /\.(?:m3u8|m3u|mp4|m4v|mov|mpd|ism)$/i.test(parsed.pathname);
+    const playerPage = /\.(?:html?|php)$/i.test(parsed.pathname)
+      || /\/(?:play|player|watch)(?:\/|$)/i.test(parsed.pathname)
+      || /(?:^|\.)88player\.top$/i.test(parsed.hostname);
+    if (playerPage || (!directMediaPath && !raw.streamUrl && !raw.src)) return null;
   } catch {
     return null;
   }
@@ -418,6 +438,8 @@ function mapStream(rawValue: unknown, index: number, matchId: string): SportsStr
 
 function mapStreams(payload: SportsApiPayload, matchId: string): SportsStream[] {
   const sources = [
+    ...(isHttpUrl(payload.playPath) ? [{ streamUrl: payload.playPath, title: 'Main feed' }] : []),
+    ...collectSourceRecords(payload.playSource),
     ...collectSourceRecords(payload.streams),
     ...collectSourceRecords(payload.sources),
   ];
@@ -429,85 +451,92 @@ function mapStreams(payload: SportsApiPayload, matchId: string): SportsStream[] 
   return [...unique.values()];
 }
 
-function mapNewsItem(rawValue: unknown, index = 0): SportsNewsItem | null {
+function mapHighlight(rawValue: unknown, index: number): SportsHighlight | null {
   const raw = asObject(rawValue);
-  const title = asText(raw.title || raw.headline);
-  if (!title) return null;
-  const imageValue = typeof raw.image === 'string' ? raw.image : asObject(raw.image).url;
-  const summary = asText(raw.summary || raw.description || raw.descriptionText || raw.deck);
-  const sourceUrl = isHttpUrl(raw.sourceUrl) ? raw.sourceUrl : isHttpUrl(raw.url) ? raw.url : '';
+  const videoUrl = raw.path || raw.playPath || raw.url;
+  const cover = typeof raw.cover === 'string' ? raw.cover : asObject(raw.cover).url;
+  const title = asText(raw.title || raw.name).trim();
+  if (!title || !isHttpUrl(videoUrl)) return null;
   return {
-    id: asText(raw.id || raw.newsId || raw.sourceId, `news-${index + 1}`),
+    id: asText(raw.id || raw.videoId, `highlight-${index + 1}`),
     title,
-    imageUrl: isHttpUrl(imageValue) ? imageValue : '',
-    publishedAt: asText(raw.publishDate || raw.publishedAt || raw.date || raw.createTime),
-    sourceUrl,
-    sourceId: asText(raw.sourceId, ''),
-    summary,
+    imageUrl: isHttpUrl(cover) ? cover : '',
+    videoUrl,
+    duration: parseNumeric(raw.duration) || 0,
+    matchId: asText(raw.matchId),
   };
 }
 
-export async function getSportsNews(limit = 12, signal?: AbortSignal): Promise<SportsNewsItem[]> {
-  const boundedLimit = Math.max(1, Math.min(30, Math.floor(limit)));
-  const payload = await fetchSports(
-    `news?limit=${boundedLimit}`,
-    signal,
-    (value) => Array.isArray(value.news),
-  );
-  return (payload.news || [])
-    .map((item, index) => mapNewsItem(item, index))
-    .filter((item): item is SportsNewsItem => !!item);
-}
-
-export async function getSportsNewsDetail(
-  news: Pick<SportsNewsItem, 'id' | 'sourceUrl'>,
-  signal?: AbortSignal,
-): Promise<SportsNewsDetail> {
-  const validArticle = (payload: SportsApiPayload) => typeof payload.text === 'string' && payload.text.length > 0;
+export async function getSportsHighlights(signal?: AbortSignal): Promise<SportsHighlight[]> {
   let payload: SportsApiPayload;
   try {
-    payload = await fetchSports(`newsdetails/${encodeURIComponent(news.id)}`, signal, validArticle);
+    payload = await fetchSports(
+      'sports/highlights',
+      signal,
+      (value) => Array.isArray(value.bannerList),
+    );
+    if (payload.bannerList?.length) {
+      return payload.bannerList
+        .map((item, index) => mapHighlight(item, index))
+        .filter((item): item is SportsHighlight => !!item);
+    }
   } catch {
-    if (signal?.aborted || !isHttpUrl(news.sourceUrl)) throw new Error('This sports article is temporarily unavailable.');
-    const params = new URLSearchParams({ url: news.sourceUrl });
-    payload = await fetchSports(`newsdetails?${params.toString()}`, signal, validArticle);
+    if (signal?.aborted) throw new Error('Sports request cancelled.');
   }
 
-  const item = mapNewsItem({
-    id: news.id,
-    title: payload.title,
-    image: payload.image,
-    url: payload.url,
-  });
-  return {
-    ...(item || {
-      id: news.id,
-      title: 'Sports news',
-      imageUrl: '',
-      publishedAt: '',
-      sourceUrl: '',
-      sourceId: '',
-      summary: '',
-    }),
-    sourceUrl: isHttpUrl(payload.url) ? payload.url : item?.sourceUrl || news.sourceUrl,
-    text: asText(payload.text),
-  };
+  payload = await fetchSports(
+    'sports/aggregate',
+    signal,
+    (value) => Array.isArray(value.highlightList),
+  );
+  return (payload.highlightList || [])
+    .map((item, index) => mapHighlight(item, index))
+    .filter((item): item is SportsHighlight => !!item);
 }
 
 function mapStats(value: unknown): SportsStat[] {
-  return asArray(value).map((raw) => ({
-    name: asText(raw.name, 'Stat'),
-    category: asText(raw.category),
-    isMajor: Boolean(raw.isMajor),
-    home: typeof raw.home === 'string' || typeof raw.home === 'number' ? raw.home : null,
-    away: typeof raw.away === 'string' || typeof raw.away === 'number' ? raw.away : null,
-  }));
+  const periods = asArray(value);
+  const source: ApiObject[] = periods.some((period) => Array.isArray(period.items))
+    ? periods.flatMap((period) => asArray(period.items).map((item) => ({ ...item, category: period.period })))
+    : periods;
+  return source.map((raw) => {
+    const rawName = asText(raw.name || raw.statCode, 'Stat').replace(/^STAT_TYPE_/, '').replace(/_/g, ' ');
+    const name = rawName.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
+    const unit = asText(raw.unit);
+    const valueFor = (item: unknown) => {
+      const value = typeof item === 'string' || typeof item === 'number' ? item : null;
+      return value !== null && unit.includes('PERCENT') ? `${value}%` : value;
+    };
+    return {
+      name,
+      category: asText(raw.category),
+      isMajor: Boolean(raw.isMajor),
+      home: valueFor(raw.home ?? raw.homeValue),
+      away: valueFor(raw.away ?? raw.awayValue),
+    };
+  });
 }
 
-function getMatchNews(value: unknown): SportsNewsItem[] {
-  return asArray(value)
-    .map((raw, index) => mapNewsItem(raw, index))
-    .filter((item): item is SportsNewsItem => !!item);
+function mapHeadToHead(value: unknown): ApiObject[] {
+  return asArray(value).flatMap((scope) =>
+    asArray(scope.groups).flatMap((group) =>
+      asArray(group.matches).map((raw) => ({
+        ...raw,
+        scope: scope.scope,
+        competition: asObject(group.stage).name,
+        score: {
+          display: `${asText(asObject(raw.home).score, '—')} - ${asText(asObject(raw.away).score, '—')}`,
+        },
+      })),
+    ),
+  );
+}
+
+function mapStandings(value: unknown): ApiObject[] {
+  return asArray(value).flatMap((group) => asArray(group.memberList).map((row) => ({
+    ...row,
+    group: group.localGroup || group.group,
+  })));
 }
 
 function mapMissingPlayers(value: unknown): { home: ApiObject[]; away: ApiObject[] } {
@@ -519,51 +548,74 @@ function mapMissingPlayers(value: unknown): { home: ApiObject[]; away: ApiObject
   };
 }
 
+function mapLineupTeam(value: unknown, fallback: SportsTeam): SportsTeam {
+  const raw = asObject(value);
+  const mapPlayers = (players: unknown, status: string) => asArray(players).map((player) => ({
+    ...player,
+    id: player.playerId || player.id,
+    jerseyNumber: player.shirtNumber ?? player.jerseyNumber,
+    formationSlot: player.position || player.formationSlot,
+    status: player.status || status,
+  }));
+  return mapTeam({
+    ...raw,
+    lineupStatus: raw.status,
+    lineups: [
+      ...mapPlayers(raw.starters, 'Starting'),
+      ...mapPlayers(raw.substitutes || raw.bench, 'Substitute'),
+    ],
+  }, fallback);
+}
+
 export async function getMatchDetail(
   matchId: string,
   signal?: AbortSignal,
   initialMatch?: Match,
 ): Promise<MatchDetails> {
-  const params = new URLSearchParams({ gameId: matchId });
-  if (initialMatch?.matchupId) params.set('matchupId', initialMatch.matchupId);
-  if (initialMatch?.matchPageUrl) params.set('url', initialMatch.matchPageUrl);
   const detailIsValid = (payload: SportsApiPayload) => Boolean(asObject(payload.match).id);
-
-  let payload: SportsApiPayload;
-  try {
-    payload = await fetchSports(`match/details?${params.toString()}`, signal, detailIsValid);
-  } catch {
-    if (signal?.aborted) throw new Error('Sports request cancelled.');
-    const suffix = new URLSearchParams();
-    if (initialMatch?.matchupId) suffix.set('matchupId', initialMatch.matchupId);
-    if (initialMatch?.matchPageUrl) suffix.set('url', initialMatch.matchPageUrl);
-    const query = suffix.toString();
-    payload = await fetchSports(
-      `match/${encodeURIComponent(matchId)}${query ? `?${query}` : ''}`,
-      signal,
-      detailIsValid,
-    );
-  }
-
+  const payload = await fetchSports(
+    `sports/match/${encodeURIComponent(matchId)}`,
+    signal,
+    detailIsValid,
+  );
   const rawMatch = asObject(payload.match);
   const match = mapMatch(rawMatch, initialMatch);
   const matchupId = asText(payload.matchupId || rawMatch.matchupId, initialMatch?.matchupId || '');
-  const matchPageUrl = readMatchPageUrl(rawMatch, payload, initialMatch);
-  let streams = mapStreams(payload, matchId);
-
-  if (!streams.length && matchPageUrl) {
-    const streamParams = new URLSearchParams({ url: matchPageUrl });
+  const optionalRequest = async (
+    path: string,
+    isValid: (value: SportsApiPayload) => boolean,
+  ): Promise<SportsApiPayload> => {
     try {
-      const streamPayload = await fetchSports(
-        `streams?${streamParams.toString()}`,
-        signal,
-        (value) => mapStreams(value, matchId).length > 0,
-      );
-      streams = mapStreams(streamPayload, matchId);
-    } catch {
-      if (signal?.aborted) throw new Error('Sports request cancelled.');
+      return await fetchSports(path, signal, isValid);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return {};
     }
-  }
+  };
+  const leagueId = asText(rawMatch.leagueId || rawMatch.competitionId);
+  const rankingParams = new URLSearchParams({ leagueId });
+  if (rawMatch.season) rankingParams.set('season', asText(rawMatch.season));
+  const flowParams = new URLSearchParams({ matchId, page: '1' });
+  const [streamPayload, eventsPayload, flowPayload, h2hPayload, lineupPayload, statsPayload, rankingPayload] = await Promise.all([
+    optionalRequest(`sports/match/${encodeURIComponent(matchId)}/stream`, (value) => Boolean(value.playPath || value.playSource)),
+    optionalRequest(`sports/match/${encodeURIComponent(matchId)}/events`, (value) => Array.isArray(value.events)),
+    optionalRequest(`sports/flow?${flowParams.toString()}`, (value) => Array.isArray(value.list)),
+    optionalRequest(`sports/match/${encodeURIComponent(matchId)}/h2h`, (value) => Array.isArray(value.items)),
+    optionalRequest(`sports/match/${encodeURIComponent(matchId)}/lineup`, (value) => Boolean(value.home || value.away)),
+    optionalRequest(`sports/match/${encodeURIComponent(matchId)}/stats`, (value) => Array.isArray(value.periods)),
+    leagueId
+      ? optionalRequest(`sports/rankings?${rankingParams.toString()}`, (value) => Array.isArray(value.rankingList))
+      : Promise.resolve({} as SportsApiPayload),
+  ]);
+  match.home = mapLineupTeam(lineupPayload.home, match.home);
+  match.away = mapLineupTeam(lineupPayload.away, match.away);
+  match.hasLineups = match.home.lineups.length > 0 || match.away.lineups.length > 0;
+  const streams = mapStreams({ ...rawMatch, ...streamPayload }, matchId);
+  const events = asArray(eventsPayload.events).length
+    ? asArray(eventsPayload.events)
+    : asArray(flowPayload.list);
+  const standings = mapStandings(rankingPayload.rankingList);
+  const odds = [...asArray(rawMatch.oddsList), ...asArray(rawMatch.marketOdds)];
 
   return {
     match,
@@ -580,12 +632,14 @@ export async function getMatchDetail(
     stadium: asText(asObject(rawMatch.stadium).name || rawMatch.stadium),
     officials: asArray(rawMatch.officials),
     missingPlayers: mapMissingPlayers(rawMatch.missingPlayers),
-    stats: mapStats(rawMatch.stats),
+    stats: mapStats(statsPayload.periods),
     trends: asArray(rawMatch.trends),
     predictions: asArray(rawMatch.predictions),
     topPerformers: asArray(rawMatch.topPerformers),
-    headToHead: asArray(rawMatch.headToHead),
-    news: getMatchNews(rawMatch.news),
+    headToHead: mapHeadToHead(h2hPayload.items),
+    events,
+    standings,
+    odds,
     flags: asObject(rawMatch.flags),
   };
 }

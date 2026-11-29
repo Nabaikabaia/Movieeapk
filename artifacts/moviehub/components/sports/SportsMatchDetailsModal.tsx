@@ -19,7 +19,6 @@ import {
   getMatchDetail,
   getMatchState,
   Match,
-  SportsNewsItem,
   SportsStream,
 } from '@/lib/sports';
 
@@ -63,6 +62,31 @@ function formatPercent(value: unknown): number {
   if (!Number.isFinite(numeric)) return 0;
   const percent = numeric <= 1 ? numeric * 100 : numeric;
   return Math.max(0, Math.min(100, percent));
+}
+
+function humanizeCode(value: unknown): string {
+  return String(value || 'Match event')
+    .replace(/^(?:MATCH_EVENT_TYPE_|MATCH_PERIOD_|TEAM_SIDE_|STAT_TYPE_)/, '')
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function eventDescription(event: Record<string, any>, match: Match): string {
+  const eventType = humanizeCode(event.eventType || event.type);
+  const side = String(event.teamSide || '').toUpperCase();
+  const team = /HOME|SIDE_A$/.test(side) ? match.home.name : /AWAY|SIDE_B$/.test(side) ? match.away.name : '';
+  const player = String(event.playerName || '').trim();
+  const related = String(event.relatedPlayerName || '').trim();
+  return [player, eventType, related ? `for ${related}` : '', team].filter(Boolean).join(' · ');
+}
+
+function primitiveSummary(item: Record<string, any>): string {
+  return Object.entries(item)
+    .filter(([, value]) => ['string', 'number'].includes(typeof value) && String(value).trim())
+    .slice(0, 4)
+    .map(([key, value]) => `${humanizeCode(key)}: ${String(value)}`)
+    .join(' · ');
 }
 
 function TeamLineup({
@@ -154,14 +178,12 @@ export default function SportsMatchDetailsModal({
   match,
   onClose,
   onWatch,
-  onNewsPress,
   apiAvailable,
 }: {
   visible: boolean;
   match: Match | null;
   onClose: () => void;
   onWatch: (stream: SportsStream) => void;
-  onNewsPress: (news: SportsNewsItem) => void;
   apiAvailable: boolean;
 }) {
   const colors = useColors();
@@ -175,6 +197,8 @@ export default function SportsMatchDetailsModal({
     },
     enabled: visible && !!match,
     staleTime: 15_000,
+    refetchInterval: visible && match && getMatchState(match) === 'live' ? 30_000 : false,
+    refetchOnReconnect: true,
     retry: 1,
   });
 
@@ -196,6 +220,9 @@ export default function SportsMatchDetailsModal({
   const stats = (details?.stats || []).filter((item) => item.home !== null || item.away !== null).slice(0, 12);
   const selectedLineup = details?.match[lineupSide] || match[lineupSide];
   const missingPlayers = details?.missingPlayers[lineupSide] || [];
+  const events = [...(details?.events || [])].sort((a, b) => Number(a.sort || 0) - Number(b.sort || 0)).slice(0, 12);
+  const standings = (details?.standings || []).slice(0, 8);
+  const odds = details?.odds || [];
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
@@ -342,6 +369,30 @@ export default function SportsMatchDetailsModal({
 
             <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <View style={styles.sectionTitleRow}>
+                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Match events</Text>
+                {events.length ? <Text style={[styles.sourceCount, { color: colors.mutedForeground }]}>{events.length} updates</Text> : null}
+              </View>
+              {detailQuery.isLoading ? (
+                <View style={styles.inlineState}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={[styles.stateText, { color: colors.mutedForeground }]}>Loading match events…</Text>
+                </View>
+              ) : events.length ? events.map((event, index) => (
+                <View key={`${String(event.sort || index)}-${String(event.eventType || 'event')}`} style={[styles.historyRow, { borderTopColor: colors.border }]}>
+                  <Text style={[styles.eventMinute, { color: colors.primary }]}>
+                    {event.eventTime ? `${String(event.eventTime)}′` : '—'}
+                  </Text>
+                  <Text style={[styles.eventDescription, { color: colors.foreground }]} numberOfLines={2}>
+                    {eventDescription(event, details?.match || match)}
+                  </Text>
+                </View>
+              )) : (
+                <Text style={[styles.stateText, { color: colors.mutedForeground }]}>No match events have been published.</Text>
+              )}
+            </View>
+
+            <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <View style={styles.sectionTitleRow}>
                 <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Match statistics</Text>
                 {details?.stats.length ? <Text style={[styles.sourceCount, { color: colors.mutedForeground }]}>{details.stats.length} stats</Text> : null}
               </View>
@@ -368,13 +419,72 @@ export default function SportsMatchDetailsModal({
             <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Team lineups</Text>
               {details?.match.home.lineups.length || details?.match.away.lineups.length ? (
-                <Text style={[styles.stateText, { color: colors.mutedForeground }]}>
-                  Lineup details are available from the provider but are not yet expanded in this view.
-                </Text>
+                <>
+                  <View style={[styles.lineupTabs, { backgroundColor: colors.secondary }]}>
+                    {(['home', 'away'] as const).map((side) => {
+                      const selected = lineupSide === side;
+                      return (
+                        <Pressable
+                          key={side}
+                          onPress={() => setLineupSide(side)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          style={[styles.lineupTab, selected ? { backgroundColor: colors.card } : null]}
+                        >
+                          <Text style={[styles.lineupTabText, { color: selected ? colors.foreground : colors.mutedForeground }]}>
+                            {side === 'home' ? match.home.name : match.away.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <TeamLineup team={selectedLineup} colors={colors} />
+                  {missingPlayers.length ? (
+                    <View style={{ marginTop: 14 }}>
+                      <Text style={[styles.groupLabel, { color: colors.mutedForeground }]}>UNAVAILABLE</Text>
+                      {missingPlayers.map((player, index) => (
+                        <Text key={String(player.id || player.playerId || index)} style={[styles.stateText, { color: colors.foreground }]}>
+                          {String(player.name || player.playerName || player.reason || 'Unavailable player')}
+                        </Text>
+                      ))}
+                    </View>
+                  ) : null}
+                </>
               ) : (
                 <Text style={[styles.stateText, { color: colors.mutedForeground }]}>Lineups have not been published for this match.</Text>
               )}
             </View>
+
+            {standings.length ? (
+              <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <View style={styles.sectionTitleRow}>
+                  <Text style={[styles.sectionTitle, { color: colors.foreground }]}>League table</Text>
+                  <Text style={[styles.sourceCount, { color: colors.mutedForeground }]}>{standings.length} teams</Text>
+                </View>
+                {standings.map((row, index) => (
+                  <View key={String(row.teamId || row.teamName || index)} style={[styles.historyRow, { borderTopColor: colors.border }]}>
+                    <Text style={[styles.standingRank, { color: colors.mutedForeground }]}>{String(row.rank || index + 1)}</Text>
+                    <Text style={[styles.historyTeams, { color: colors.foreground }]} numberOfLines={1}>
+                      {String(row.localTeamName || row.teamName || row.name || 'Team')}
+                    </Text>
+                    <Text style={[styles.rowValue, { color: colors.foreground }]}>
+                      {row.points !== undefined ? `${String(row.points)} pts` : String(row.played ?? '')}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            {odds.length ? (
+              <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Market data</Text>
+                {odds.slice(0, 6).map((item, index) => (
+                  <Text key={String(item.id || item.marketId || index)} style={[styles.stateText, { color: colors.mutedForeground }]}>
+                    {primitiveSummary(item) || 'Market information provided'}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
 
             <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Head to head</Text>
@@ -389,21 +499,6 @@ export default function SportsMatchDetailsModal({
                 </View>
               )) : (
                 <Text style={[styles.stateText, { color: colors.mutedForeground }]}>Previous meetings are not available.</Text>
-              )}
-            </View>
-
-            <View style={[styles.infoCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <View style={styles.sectionTitleRow}>
-                <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Match news</Text>
-                {details?.news.length ? <Text style={[styles.sourceCount, { color: colors.mutedForeground }]}>{details.news.length}</Text> : null}
-              </View>
-              {details?.news.length ? details.news.map((item) => (
-                <Pressable key={item.id} onPress={() => onNewsPress(item)} style={[styles.newsRow, { borderTopColor: colors.border }]}>
-                  <Text style={[styles.newsTitle, { color: colors.foreground }]} numberOfLines={2}>{item.title}</Text>
-                  <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
-                </Pressable>
-              )) : (
-                <Text style={[styles.stateText, { color: colors.mutedForeground }]}>No match-specific news has been published yet.</Text>
               )}
             </View>
           </View>
@@ -456,6 +551,9 @@ const styles = StyleSheet.create({
   rowValue: { fontFamily: 'Outfit_700Bold', fontSize: 11 },
   lineupTeamHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingBottom: 6 },
   lineupTeamName: { fontFamily: 'Outfit_700Bold', fontSize: 13 },
+  lineupTabs: { marginTop: 12, padding: 3, borderRadius: 13, flexDirection: 'row', gap: 4 },
+  lineupTab: { flex: 1, minHeight: 34, paddingHorizontal: 8, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  lineupTabText: { fontFamily: 'Outfit_600SemiBold', fontSize: 9 },
   groupLabel: { fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 0.8 },
   playerRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 7 },
   jersey: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
@@ -470,6 +568,7 @@ const styles = StyleSheet.create({
   statName: { flex: 1, fontFamily: 'Outfit_500Medium', fontSize: 10, textAlign: 'center' },
   historyRow: { minHeight: 38, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 6, paddingTop: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   historyTeams: { flex: 1, fontFamily: 'Outfit_500Medium', fontSize: 10 },
-  newsRow: { minHeight: 46, borderTopWidth: StyleSheet.hairlineWidth, marginTop: 8, paddingTop: 8, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  newsTitle: { flex: 1, fontFamily: 'Outfit_600SemiBold', fontSize: 11, lineHeight: 16 },
+  eventMinute: { width: 38, fontFamily: 'Outfit_700Bold', fontSize: 10 },
+  eventDescription: { flex: 1, fontFamily: 'Outfit_500Medium', fontSize: 10, lineHeight: 15 },
+  standingRank: { width: 24, fontFamily: 'Outfit_700Bold', fontSize: 10 },
 });

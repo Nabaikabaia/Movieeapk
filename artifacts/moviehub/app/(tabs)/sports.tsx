@@ -23,16 +23,16 @@ import {
   formatMatchTime,
   getMatchState,
   getMatches,
-  getSportsCategories,
-  getSportsNews,
+  getSportsHighlights,
+  getSportsLeagues,
   Match,
   MatchState,
+  SportsHighlight,
+  SportsLeague,
   SportCategory,
-  SportsNewsItem,
   SportsStream,
 } from '@/lib/sports';
 import SportsMatchDetailsModal from '@/components/sports/SportsMatchDetailsModal';
-import SportsNewsDetailsModal from '@/components/sports/SportsNewsDetailsModal';
 import MatchAlertButton from '@/components/sports/MatchAlertButton';
 
 type MatchFilter = 'all' | MatchState;
@@ -53,11 +53,11 @@ function initials(value: string): string {
   return value.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 }
 
-function displayDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? 'Sports news'
-    : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+function formatDuration(value: number): string {
+  if (!value) return 'Replay';
+  const minutes = Math.floor(value / 60);
+  const seconds = value % 60;
+  return minutes ? `${minutes}m ${seconds ? `${seconds}s` : ''}`.trim() : `${seconds}s`;
 }
 
 function TeamMark({
@@ -171,31 +171,31 @@ function MatchRow({
   );
 }
 
-function NewsCard({ item, onPress }: { item: SportsNewsItem; onPress: () => void }) {
+function HighlightCard({ item, onPress }: { item: SportsHighlight; onPress: () => void }) {
   const colors = useColors();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`Read ${item.title}`}
+      accessibilityLabel={`Play highlight ${item.title}`}
       style={({ pressed }) => [
-        styles.newsCard,
+        styles.highlightCard,
         { backgroundColor: colors.card, borderColor: colors.border, opacity: pressed ? 0.86 : 1 },
       ]}
     >
       {item.imageUrl ? (
-        <Image source={{ uri: item.imageUrl }} contentFit="cover" cachePolicy="disk" transition={160} style={styles.newsImage} />
+        <Image source={{ uri: item.imageUrl }} contentFit="cover" cachePolicy="disk" transition={160} style={styles.highlightImage} />
       ) : (
-        <View style={[styles.newsImage, styles.newsImageFallback, { backgroundColor: colors.secondary }]}>
-          <Ionicons name="newspaper-outline" size={20} color={colors.mutedForeground} />
+        <View style={[styles.highlightImage, styles.highlightImageFallback, { backgroundColor: colors.secondary }]}>
+          <Ionicons name="play-circle-outline" size={22} color={colors.mutedForeground} />
         </View>
       )}
-      <View style={styles.newsText}>
-        <Text style={[styles.newsDate, { color: colors.primary }]}>{displayDate(item.publishedAt)}</Text>
-        <Text style={[styles.newsTitle, { color: colors.foreground }]} numberOfLines={3}>{item.title}</Text>
-        <Text style={[styles.newsRead, { color: colors.mutedForeground }]}>Read story</Text>
+      <View style={styles.highlightText}>
+        <Text style={[styles.highlightDuration, { color: colors.primary }]}>{formatDuration(item.duration)}</Text>
+        <Text style={[styles.highlightTitle, { color: colors.foreground }]} numberOfLines={3}>{item.title}</Text>
+        <Text style={[styles.highlightPlay, { color: colors.mutedForeground }]}>Play replay</Text>
       </View>
-      <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
+      <Ionicons name="play" size={14} color={colors.primary} />
     </Pressable>
   );
 }
@@ -218,15 +218,15 @@ export default function Sports() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const [sportFilter, setSportFilter] = useState<string>('all');
+  const [leagueFilter, setLeagueFilter] = useState<string>('all');
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all');
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
-  const [selectedNews, setSelectedNews] = useState<SportsNewsItem | null>(null);
   const { reconcileMatches } = useSportsMatchAlerts();
 
-  const categoriesQuery = useQuery({
-    queryKey: ['sports', 'categories'],
-    queryFn: ({ signal }) => getSportsCategories(signal),
-    staleTime: 10 * 60_000,
+  const leaguesQuery = useQuery({
+    queryKey: ['sports', 'leagues'],
+    queryFn: ({ signal }) => getSportsLeagues(signal),
+    staleTime: 30 * 60_000,
     refetchOnMount: 'always',
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
@@ -240,24 +240,34 @@ export default function Sports() {
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
   });
-  const newsQuery = useQuery({
-    queryKey: ['sports', 'news'],
-    queryFn: ({ signal }) => getSportsNews(10, signal),
-    staleTime: 2 * 60_000,
-    refetchInterval: 5 * 60_000,
+  const highlightsQuery = useQuery({
+    queryKey: ['sports', 'highlights'],
+    queryFn: ({ signal }) => getSportsHighlights(signal),
+    staleTime: 5 * 60_000,
     refetchOnMount: 'always',
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
   });
 
-  const categories = categoriesQuery.data || [];
+  const leagues: SportsLeague[] = leaguesQuery.data || [];
   const allMatches = matchesQuery.data || [];
+  const categories: SportCategory[] = useMemo(() => {
+    const uniqueSports = [...new Set(allMatches.map((match) => match.type).filter(Boolean))];
+    return uniqueSports.map((slug) => ({
+      id: slug,
+      slug,
+      name: slug.replace(/-/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+    }));
+  }, [allMatches]);
+  const highlights = highlightsQuery.data || [];
   const hasLiveMatches = matchesQuery.isSuccess
     && !matchesQuery.isError
     && matchesQuery.fetchStatus === 'idle';
   const matchesForSport = useMemo(
-    () => sportFilter === 'all' ? allMatches : allMatches.filter((match) => match.type === sportFilter),
-    [allMatches, sportFilter],
+    () => allMatches.filter((match) =>
+      (sportFilter === 'all' || match.type === sportFilter)
+      && (leagueFilter === 'all' || match.competitionId === leagueFilter)),
+    [allMatches, sportFilter, leagueFilter],
   );
   const counts = useMemo(() => ({
     live: matchesForSport.filter((match) => getMatchState(match) === 'live').length,
@@ -279,12 +289,11 @@ export default function Sports() {
   const featuredMatch = matchFilter === 'all' || matchFilter === 'live'
     ? sortedMatches.find((match) => getMatchState(match) === 'live') || null
     : null;
-  const newsItems = newsQuery.data || [];
 
   const refresh = useCallback(() => {
-    void Promise.all([categoriesQuery.refetch(), matchesQuery.refetch(), newsQuery.refetch()]);
-  }, [categoriesQuery.refetch, matchesQuery.refetch, newsQuery.refetch]);
-  const refreshing = categoriesQuery.isRefetching || matchesQuery.isRefetching || newsQuery.isRefetching;
+    void Promise.all([leaguesQuery.refetch(), matchesQuery.refetch(), highlightsQuery.refetch()]);
+  }, [leaguesQuery.refetch, matchesQuery.refetch, highlightsQuery.refetch]);
+  const refreshing = leaguesQuery.isRefetching || matchesQuery.isRefetching || highlightsQuery.isRefetching;
   const hasFocusedOnce = useRef(false);
 
   useEffect(() => {
@@ -317,6 +326,19 @@ export default function Sports() {
       },
     });
     setSelectedMatch(null);
+  };
+
+  const openHighlight = (item: SportsHighlight) => {
+    router.push({
+      pathname: '/player',
+      params: {
+        title: item.title,
+        url: item.videoUrl,
+        sources: JSON.stringify([{ id: item.id, title: item.title, url: item.videoUrl }]),
+        kind: 'sports-replay',
+        live: '0',
+      },
+    });
   };
 
   const listHeader = (
@@ -390,7 +412,7 @@ export default function Sports() {
         <SectionHeading eyebrow="PICK A SPORT" title="Sports" trailing={categories.length ? `${String(categories.length).padStart(2, '0')} categories` : undefined} />
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRow}>
           <Pressable
-            onPress={() => { setSportFilter('all'); setMatchFilter('all'); }}
+            onPress={() => { setSportFilter('all'); setLeagueFilter('all'); setMatchFilter('all'); }}
             style={[styles.categoryChip, { backgroundColor: sportFilter === 'all' ? colors.primary : colors.card, borderColor: sportFilter === 'all' ? colors.primary : colors.border }]}
           >
             <Text style={[styles.categoryLabel, { color: colors.foreground }]}>All sports</Text>
@@ -400,19 +422,47 @@ export default function Sports() {
             return (
               <Pressable
                 key={category.slug}
-                onPress={() => { setSportFilter(category.slug); setMatchFilter('all'); }}
+                onPress={() => { setSportFilter(category.slug); setLeagueFilter('all'); setMatchFilter('all'); }}
                 style={[styles.categoryChip, { backgroundColor: selected ? colors.primary : colors.card, borderColor: selected ? colors.primary : colors.border }]}
               >
                 <Text style={[styles.categoryLabel, { color: colors.foreground }]}>{category.name}</Text>
               </Pressable>
             );
           })}
-          {categoriesQuery.isLoading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+          {matchesQuery.isLoading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
         </ScrollView>
-        {categoriesQuery.isError ? (
-          <Text style={[styles.inlineError, { color: colors.mutedForeground }]}>Sports categories are temporarily unavailable.</Text>
+        {matchesQuery.isError ? (
+          <Text style={[styles.inlineError, { color: colors.mutedForeground }]}>Sport categories are unavailable until fixtures load.</Text>
         ) : null}
       </View>
+
+      {leagues.length ? (
+        <View style={styles.leaguesSection}>
+          <SectionHeading eyebrow="COMPETITIONS" title="Leagues" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryRow}>
+            <Pressable
+              onPress={() => setLeagueFilter('all')}
+              style={[styles.categoryChip, { backgroundColor: leagueFilter === 'all' ? colors.primary : colors.card, borderColor: leagueFilter === 'all' ? colors.primary : colors.border }]}
+            >
+              <Text style={[styles.categoryLabel, { color: colors.foreground }]}>All leagues</Text>
+            </Pressable>
+            {leagues.map((league) => {
+              const selected = leagueFilter === league.id;
+              return (
+                <Pressable
+                  key={league.id}
+                  onPress={() => setLeagueFilter(league.id)}
+                  style={[styles.categoryChip, { backgroundColor: selected ? colors.primary : colors.card, borderColor: selected ? colors.primary : colors.border }]}
+                >
+                  <Text style={[styles.categoryLabel, { color: colors.foreground }]}>{league.name}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : leaguesQuery.isError ? (
+        <Text style={[styles.inlineError, { color: colors.mutedForeground }]}>League filters are temporarily unavailable.</Text>
+      ) : null}
 
       <View style={styles.filterSection}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
@@ -438,23 +488,23 @@ export default function Sports() {
         </ScrollView>
       </View>
 
-      {newsItems.length ? (
-        <View style={styles.newsSection}>
-          <SectionHeading eyebrow="LATEST UPDATES" title="Sports news" />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.newsList}>
-            {newsItems.slice(0, 6).map((item) => (
-              <NewsCard key={item.id} item={item} onPress={() => setSelectedNews(item)} />
+      {highlights.length ? (
+        <View style={styles.highlightsSection}>
+          <SectionHeading eyebrow="FROM THE API" title="Highlights & replays" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.highlightsList}>
+            {highlights.slice(0, 8).map((item) => (
+              <HighlightCard key={item.id} item={item} onPress={() => openHighlight(item)} />
             ))}
           </ScrollView>
         </View>
-      ) : newsQuery.isLoading ? (
-        <View style={styles.newsLoading}>
+      ) : highlightsQuery.isLoading ? (
+        <View style={styles.highlightsLoading}>
           <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={[styles.inlineError, { color: colors.mutedForeground }]}>Loading sports news…</Text>
+          <Text style={[styles.inlineError, { color: colors.mutedForeground }]}>Loading highlights…</Text>
         </View>
-      ) : newsQuery.isError ? (
+      ) : highlightsQuery.isError ? (
         <Text style={[styles.inlineError, { color: colors.mutedForeground, marginHorizontal: 20, marginTop: 14 }]}>
-          {userSafeErrorMessage(newsQuery.error, 'Sports news is temporarily unavailable.')}
+          {userSafeErrorMessage(highlightsQuery.error, 'Highlights are temporarily unavailable.')}
         </Text>
       ) : null}
 
@@ -493,7 +543,7 @@ export default function Sports() {
         <Ionicons name="trophy-outline" size={24} color={colors.mutedForeground} />
         <Text style={[styles.emptyTitle, { color: colors.foreground }]}>No fixtures in this view</Text>
         <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>Try another sport or match status.</Text>
-        <Pressable onPress={() => { setSportFilter('all'); setMatchFilter('all'); }} style={[styles.retryButton, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
+        <Pressable onPress={() => { setSportFilter('all'); setLeagueFilter('all'); setMatchFilter('all'); }} style={[styles.retryButton, { backgroundColor: colors.secondary, borderColor: colors.border }]}>
           <Text style={[styles.retryLabel, { color: colors.foreground }]}>Reset filters</Text>
         </Pressable>
       </View>
@@ -540,12 +590,6 @@ export default function Sports() {
         apiAvailable={hasLiveMatches}
         onClose={() => setSelectedMatch(null)}
         onWatch={onWatch}
-        onNewsPress={setSelectedNews}
-      />
-      <SportsNewsDetailsModal
-        visible={!!selectedNews}
-        news={selectedNews}
-        onClose={() => setSelectedNews(null)}
       />
     </View>
   );
@@ -588,6 +632,7 @@ const styles = StyleSheet.create({
   sectionTitle: { marginTop: 3, fontFamily: 'Outfit_800ExtraBold', fontSize: 16 },
   sectionTrailing: { paddingBottom: 2, fontFamily: 'Outfit_500Medium', fontSize: 9 },
   categoryRow: { paddingHorizontal: 18, paddingTop: 11, paddingBottom: 2, gap: 7, alignItems: 'center' },
+  leaguesSection: { marginTop: 15 },
   categoryChip: { minHeight: 34, borderRadius: 18, borderWidth: 1, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   categoryLabel: { fontFamily: 'Outfit_600SemiBold', fontSize: 10 },
   inlineError: { marginTop: 8, marginHorizontal: 20, fontFamily: 'Outfit_400Regular', fontSize: 10 },
@@ -616,16 +661,16 @@ const styles = StyleSheet.create({
   roundText: { flex: 1, fontFamily: 'Outfit_500Medium', fontSize: 9 },
   detailsAction: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   detailsLabel: { fontFamily: 'Outfit_600SemiBold', fontSize: 9 },
-  newsSection: { marginTop: 22 },
-  newsList: { paddingHorizontal: 16, paddingTop: 10, gap: 9 },
-  newsCard: { width: 270, minHeight: 94, borderRadius: 15, borderWidth: 1, padding: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
-  newsImage: { width: 72, height: 72, borderRadius: 11 },
-  newsImageFallback: { alignItems: 'center', justifyContent: 'center' },
-  newsText: { flex: 1 },
-  newsDate: { fontFamily: 'Outfit_700Bold', fontSize: 8, letterSpacing: 0.5 },
-  newsTitle: { marginTop: 4, fontFamily: 'Outfit_700Bold', fontSize: 10, lineHeight: 14 },
-  newsRead: { marginTop: 5, fontFamily: 'Outfit_500Medium', fontSize: 8 },
-  newsLoading: { minHeight: 48, marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  highlightsSection: { marginTop: 22 },
+  highlightsList: { paddingHorizontal: 16, paddingTop: 10, gap: 9 },
+  highlightCard: { width: 280, minHeight: 96, borderRadius: 15, borderWidth: 1, padding: 9, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  highlightImage: { width: 76, height: 76, borderRadius: 11 },
+  highlightImageFallback: { alignItems: 'center', justifyContent: 'center' },
+  highlightText: { flex: 1 },
+  highlightDuration: { fontFamily: 'Outfit_700Bold', fontSize: 8, letterSpacing: 0.5 },
+  highlightTitle: { marginTop: 4, fontFamily: 'Outfit_700Bold', fontSize: 10, lineHeight: 14 },
+  highlightPlay: { marginTop: 5, fontFamily: 'Outfit_500Medium', fontSize: 8 },
+  highlightsLoading: { minHeight: 48, marginTop: 16, flexDirection: 'row', alignItems: 'center', gap: 7 },
   emptyState: { marginHorizontal: 16, marginTop: 8, borderWidth: 1, borderStyle: 'dashed', borderRadius: 18, paddingHorizontal: 20, paddingVertical: 24, alignItems: 'center' },
   emptyTitle: { marginTop: 9, fontFamily: 'Outfit_700Bold', fontSize: 13, textAlign: 'center' },
   emptyBody: { marginTop: 5, maxWidth: 270, fontFamily: 'Outfit_400Regular', fontSize: 10, lineHeight: 16, textAlign: 'center' },
