@@ -14,25 +14,87 @@ does not prove those capabilities.
 
 ### Get an APK
 
-An automatic-build workflow is provided as `workflow-template/android-apk.yml`.
-The GitHub connection used for this push does not have permission to add files in
-`.github/workflows`, so the template must first be copied to
-`.github/workflows/android-apk.yml` in the repository. Until then, this repo will
-not compile an APK automatically.
+The active workflow is `.github/workflows/android-apk.yml`; its source template is
+`workflow-template/android-apk.yml`. Pushes to `main` build a standalone,
+release-mode evaluation APK and SHA-256 checksum as a 14-day Actions artifact.
 
-Once enabled, each relevant push to `main` builds an APK. After a successful run,
-download the `Nabees-Moviehub-Android-…` artifact, extract the ZIP, and install
-`Nabees-Moviehub.apk` on an Android device. A SHA-256 checksum is included.
-GitHub retains the artifact for 14 days.
+For a durable GitHub Release, keep the version metadata in sync, increase
+`android.versionCode`, and push a matching version tag such as `v1.0.0`. The
+workflow checks that version metadata matches and that the Android version code
+is greater than the previous tagged release. The APK, checksum, and signed
+`update-manifest.json` are attached to the GitHub Release. Release assets must be
+publicly readable for installed apps to check them without signing in.
+After downloading a release, verify it with
+`sha256sum -c Nabees-Moviehub.apk.sha256` before opening the APK.
 
-The workflow generates native Android files only on the GitHub runner and builds
-a universal, standalone release-mode APK with bundled JavaScript. There is no
-requirement to run a development server for the installed APK.
+The installed app's **Me → App updates** section verifies the manifest's Ed25519
+signature before showing a newer APK, release notes, and a download link. The
+manifest also checks the app ID, version code, Android API requirement, download
+host, and SHA-256 format. The app opens the download only after the viewer taps
+**Download APK**; Android still asks the viewer to open the file and confirm
+installation. The app never installs an APK silently.
 
-**Signing:** the initial workflow uses the Expo Android template's debug key for
-an evaluation APK. This is not private production signing and is not ready for
-Play Store submission. Configure a private stable signing key in GitHub Actions
-secrets before distributing production releases. Never commit signing keys.
+**Manifest signing setup:** generate an Ed25519 key pair on a trusted machine,
+outside the repository:
+
+```sh
+mkdir -p "$HOME/moviehub-release-keys"
+openssl genpkey -algorithm ED25519 -out "$HOME/moviehub-release-keys/manifest-private.pem"
+openssl pkey -in "$HOME/moviehub-release-keys/manifest-private.pem" -pubout -outform DER \
+  | tail -c 32 | base64 | tr -d '\n'
+```
+
+Save the final command's output as the GitHub Actions **variable**
+`MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY`. Save `manifest-private.pem` as the
+protected GitHub Actions **secret** `MOVIEHUB_UPDATE_MANIFEST_PRIVATE_KEY`. Keep
+the private key outside source control. Tagged releases stop if the matching
+public variable and private secret are missing or do not match.
+
+**Small signed updates:** compatible JavaScript and asset updates use Expo
+Updates, not code downloaded from the APK manifest. The app uses Expo's
+fingerprint runtime policy, disables automatic checks, and applies updates only
+after the viewer taps **Restart to apply**. Expo Updates verifies its signed
+manifest and only offers updates for the installed native runtime. To enable
+this release channel:
+
+1. Create or link the Expo project and copy its project ID.
+2. Generate an Expo Updates signing key and public certificate outside the repo:
+
+   ```sh
+   pnpm --filter @workspace/moviehub exec expo-updates codesigning:generate \
+     --key-output-directory "$HOME/moviehub-ota-keys" \
+     --certificate-output-directory "$HOME/moviehub-ota-certs" \
+     --certificate-validity-duration-years 5 \
+     --certificate-common-name "Nabees Moviehub"
+   ```
+
+3. Set GitHub Actions variable `MOVIEHUB_EXPO_PROJECT_ID` to that project ID
+   and `MOVIEHUB_EXPO_UPDATE_CERTIFICATE` to the contents of
+   `certificate.pem`. Set secrets `EXPO_TOKEN` and
+   `MOVIEHUB_EXPO_UPDATE_PRIVATE_KEY` to the Expo access token and matching
+   private PEM key.
+
+The release workflow publishes a signed Android OTA update only when all four
+values are configured; otherwise OTA publishing is skipped and APK releases
+still work. Follow Expo's current code-signing setup and account requirements.
+Never commit the OTA private key or signing credentials.
+
+**Signing and installation limits:** these are evaluation APKs built in release
+mode with Android debug signing. They are not production-signed or suitable for
+Play Store submission. Android only upgrades an installed APK when the signer
+matches; debug signing on hosted runners may differ between runs. Do not present
+these builds as production updates. A production signing setup is intentionally
+not configured here.
+
+### Versioning rules
+
+- The first app version is `1.0.0`, with Android `versionCode` `1`.
+- For each future Android release, update the Expo version in
+  `artifacts/moviehub/app.json`, the matching version in
+  `artifacts/moviehub/package.json` and the workspace `package.json`, and set
+  `android.versionCode` to an integer higher than every earlier release.
+- Push a tag in the form `v<version>` (for example `v1.0.1`) to create a durable
+  APK release. Never reuse an Android version code.
 
 ### Content and device compatibility
 

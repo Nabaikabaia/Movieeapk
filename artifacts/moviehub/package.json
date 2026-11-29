@@ -1,13 +1,14 @@
 {
   "name": "@workspace/moviehub",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "main": "expo-router/entry",
   "scripts": {
     "dev": "sh -c 'if [ -n \"$REPLIT_EXPO_SESSION_SECRET\" ]; then pnpm exec create-launch login --session \"$REPLIT_EXPO_SESSION_SECRET\" || true; fi' && EXPO_PACKAGER_PROXY_URL=https://$REPLIT_EXPO_DEV_DOMAIN EXPO_PUBLIC_DOMAIN=$REPLIT_DEV_DOMAIN EXPO_PUBLIC_REPL_ID=$REPL_ID REACT_NATIVE_PACKAGER_HOSTNAME=$REPLIT_DEV_DOMAIN pnpm exec expo start --localhost --port $PORT",
     "build": "node scripts/build.js",
     "serve": "node server/serve.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:updates": "node scripts/test-android-release.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
@@ -67,6 +68,8 @@
     "expo-notifications": "~58.1.9",
     "expo-screen-orientation": "~58.0.4",
     "expo-sharing": "~58.0.24",
-    "expo-video": "~58.0.14"
+    "expo-updates": "~58.0.23",
+    "expo-video": "~58.0.14",
+    "tweetnacl": "^1.0.3"
   }
 }

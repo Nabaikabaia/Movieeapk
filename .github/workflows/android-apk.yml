@@ -1,0 +1,177 @@
+name: Build and release Moviehub Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "artifacts/moviehub/**"
+      - "lib/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".npmrc"
+      - ".github/workflows/android-apk.yml"
+      - "workflow-template/android-apk.yml"
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Optional release notes (one item per line)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: moviehub-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: "1"
+      NODE_ENV: production
+      EXPO_NO_TELEMETRY: "1"
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g"
+      EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/update-manifest.json
+      EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_PUBLIC_KEY: ${{ vars.MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY }}
+      EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.MOVIEHUB_EXPO_PROJECT_ID }}
+      EXPO_UPDATES_CODE_SIGNING_CERTIFICATE: ${{ vars.MOVIEHUB_EXPO_UPDATE_CERTIFICATE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Require a signing key for tagged releases
+        if: github.ref_type == 'tag'
+        env:
+          MANIFEST_PRIVATE_KEY: ${{ secrets.MOVIEHUB_UPDATE_MANIFEST_PRIVATE_KEY }}
+          MANIFEST_PUBLIC_KEY: ${{ vars.MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY }}
+        run: |
+          if [ -z "$MANIFEST_PRIVATE_KEY" ] || [ -z "$MANIFEST_PUBLIC_KEY" ]; then
+            echo "Tagged releases require the MOVIEHUB_UPDATE_MANIFEST_PRIVATE_KEY Actions secret and matching MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY Actions variable." >&2
+            exit 1
+          fi
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --prod=false
+      - name: Check app types and Expo dependency compatibility
+        working-directory: artifacts/moviehub
+        run: pnpm run typecheck
+      - name: Verify signed release manifest and update compatibility
+        working-directory: artifacts/moviehub
+        run: pnpm run test:updates
+      - name: Validate app version and Android version code
+        if: github.ref_type == 'tag'
+        run: node artifacts/moviehub/scripts/prepare-android-release.mjs validate
+      - name: Generate Android project on the build runner
+        working-directory: artifacts/moviehub
+        run: pnpm exec expo prebuild --platform android --no-install
+      - name: Restore locked app package metadata after prebuild
+        run: git checkout -- artifacts/moviehub/package.json
+      - name: Compile standalone universal evaluation APK
+        working-directory: artifacts/moviehub/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Prepare APK and checksum
+        run: |
+          mkdir -p generated-artifacts/android
+          cp artifacts/moviehub/android/app/build/outputs/apk/release/app-release.apk generated-artifacts/android/Nabees-Moviehub.apk
+          cd generated-artifacts/android
+          sha256sum Nabees-Moviehub.apk > Nabees-Moviehub.apk.sha256
+      - name: Create signed Android update manifest
+        if: github.ref_type == 'tag'
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MOVIEHUB_UPDATE_MANIFEST_PRIVATE_KEY: ${{ secrets.MOVIEHUB_UPDATE_MANIFEST_PRIVATE_KEY }}
+          MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY: ${{ vars.MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY }}
+          MOVIEHUB_RELEASE_NOTES: ${{ inputs.release_notes }}
+          APK_CHECKSUM_FILE: generated-artifacts/android/Nabees-Moviehub.apk.sha256
+          MANIFEST_OUTPUT_PATH: generated-artifacts/android/update-manifest.json
+        run: node artifacts/moviehub/scripts/prepare-android-release.mjs manifest
+
+      - name: Publish compatible signed Expo update when configured
+        if: github.ref_type == 'tag'
+        working-directory: artifacts/moviehub
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          EXPO_PROJECT_ID: ${{ vars.MOVIEHUB_EXPO_PROJECT_ID }}
+          EXPO_CODE_SIGNING_CERTIFICATE: ${{ vars.MOVIEHUB_EXPO_UPDATE_CERTIFICATE }}
+          EXPO_CODE_SIGNING_PRIVATE_KEY: ${{ secrets.MOVIEHUB_EXPO_UPDATE_PRIVATE_KEY }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          provided=0
+          for value in "$EXPO_TOKEN" "$EXPO_PROJECT_ID" "$EXPO_CODE_SIGNING_CERTIFICATE" "$EXPO_CODE_SIGNING_PRIVATE_KEY"; do
+            if [ -n "$value" ]; then provided=$((provided + 1)); fi
+          done
+          if [ "$provided" -eq 4 ]; then
+            mkdir -p .expo
+            umask 077
+            printf '%s' "$EXPO_CODE_SIGNING_PRIVATE_KEY" > .expo/updates-private-key.pem
+            trap 'rm -f .expo/updates-private-key.pem' EXIT
+            if pnpm dlx eas-cli@latest update \
+              --channel production \
+              --message "Moviehub ${RELEASE_TAG}" \
+              --platform android \
+              --private-key-path .expo/updates-private-key.pem \
+              --non-interactive; then
+              echo "Signed Expo OTA update published for ${RELEASE_TAG}."
+            else
+              echo "::warning::Signed Expo OTA publishing failed; the versioned APK release will continue."
+              echo "Signed Expo OTA publishing failed; the APK release will continue." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "$provided" -eq 0 ]; then
+            echo "Skipped OTA publishing: Expo Update signing credentials are not configured."
+          else
+            echo "::warning::Expo OTA signing is only partially configured; skipped OTA publishing. Set all four required values to enable it."
+            echo "Skipped OTA publishing because its signing configuration is incomplete." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep a short-lived build artifact for every run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nabees-Moviehub-Android-${{ github.run_number }}
+          path: generated-artifacts/android/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish durable versioned GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Nabees Moviehub ${{ github.ref_name }}
+          body: |
+            **Evaluation APK:** release-mode build signed with the Android debug signing key. This is not a production-signed app-store release. Android may reject upgrades if the installed copy was signed with a different key.
+          append_body: true
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            generated-artifacts/android/Nabees-Moviehub.apk
+            generated-artifacts/android/Nabees-Moviehub.apk.sha256
+            generated-artifacts/android/update-manifest.json
+      - name: Explain evaluation signing
+        if: github.ref_type != 'tag'
+        run: |
+          {
+            echo '## Nabees Moviehub APK'
+            echo 'This is a standalone release-mode evaluation APK; it does not need Metro.'
+            echo 'It uses Android debug signing and is not production signing. Do not use it for Play Store distribution.'
+            echo 'For a durable, versioned release, push a matching vX.Y.Z tag after incrementing app version and android.versionCode.'
+          } >> "$GITHUB_STEP_SUMMARY"

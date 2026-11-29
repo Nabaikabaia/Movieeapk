@@ -6,6 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useColors } from '@/hooks/useColors';
+import AppUpdatesCard from '@/components/AppUpdatesCard';
 import { GENRES } from '@/lib/catalog';
 import { useDownloads } from '@/lib/Downloads';
 import { useFavorites } from '@/lib/Favorites';
@@ -285,6 +286,8 @@ export default function Me() {
           testID="download-notification-toggle"
         />
       </View>
+
+      <AppUpdatesCard />
 
     </ScrollView>
   );
