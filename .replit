@@ -15,6 +15,10 @@ localPort = 24622
 externalPort = 80
 exposeLocalhost = true
 
+[[ports]]
+localPort = 24623
+externalPort = 3001
+
 [workflows]
 runButton = "Project"
 
