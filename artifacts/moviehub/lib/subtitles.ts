@@ -1,14 +1,67 @@
 export type CaptionCue = { start: number; end: number; text: string };
 
-function secondsFromTimestamp(value: string): number {
-  const normalized = value.trim().replace(',', '.');
-  const parts = normalized.split(':');
-  const time = parts.pop() || '0';
-  const [whole, fraction = '0'] = time.split('.');
-  const seconds = Number(whole || 0) + Number(`0.${fraction}`);
-  const minutes = Number(parts.pop() || 0);
-  const hours = Number(parts.pop() || 0);
-  return hours * 3600 + minutes * 60 + seconds;
+export type SubtitleSelection =
+  | { source: 'off' }
+  | { source: 'native'; trackId: string; language: string }
+  | { source: 'provider' | 'url'; url: string; language: string }
+  | { source: 'local'; text: string; language: string };
+
+export const SUBTITLE_FONT_SIZE_MIN = 12;
+export const SUBTITLE_FONT_SIZE_MAX = 28;
+export const SUBTITLE_COLORS = [
+  { label: 'White', value: '#ffffff' },
+  { label: 'Yellow', value: '#ffe66d' },
+  { label: 'Cyan', value: '#8be9fd' },
+] as const;
+export const SUBTITLE_POSITIONS = ['bottom', 'middle', 'top'] as const;
+export type SubtitlePosition = (typeof SUBTITLE_POSITIONS)[number];
+
+export function adjustSubtitleFontSize(current: number, change: number): number {
+  return Math.max(SUBTITLE_FONT_SIZE_MIN, Math.min(SUBTITLE_FONT_SIZE_MAX, current + change));
+}
+
+export function selectSubtitlesOff(): SubtitleSelection {
+  return { source: 'off' };
+}
+
+export function selectNativeSubtitles(trackId: string, language: string): SubtitleSelection {
+  return { source: 'native', trackId, language };
+}
+
+export function selectProviderSubtitles(url: string, language: string): SubtitleSelection {
+  return { source: 'provider', url, language };
+}
+
+export function selectLocalSubtitles(text: string, language: string): SubtitleSelection {
+  return { source: 'local', text, language };
+}
+
+export function selectUrlSubtitles(url: string, language: string): SubtitleSelection {
+  return { source: 'url', url, language };
+}
+
+export function getActiveCaption(
+  selection: SubtitleSelection,
+  cues: CaptionCue[],
+  currentTime: number,
+  cuesForSelection: SubtitleSelection | null,
+): string | undefined {
+  if (selection.source !== 'local' && selection.source !== 'url' && selection.source !== 'provider') {
+    return undefined;
+  }
+  if (cuesForSelection !== selection) return undefined;
+  return cues.find((cue) => currentTime >= cue.start && currentTime <= cue.end)?.text;
+}
+
+function secondsFromTimestamp(value: string): number | null {
+  const match = value.trim().match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:[.,](\d+))?$/);
+  if (!match) return null;
+  const hours = Number(match[1] || 0);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3]);
+  if (minutes >= 60 || seconds >= 60) return null;
+  const fraction = match[4] ? Number(`0.${match[4]}`) : 0;
+  return hours * 3600 + minutes * 60 + seconds + fraction;
 }
 
 export function parseCaptions(input: string): CaptionCue[] {
@@ -31,7 +84,7 @@ export function parseCaptions(input: string): CaptionCue[] {
         .replace(/&gt;/g, '>')
         .replace(/&quot;/g, '"')
         .trim();
-      return Number.isFinite(start) && end > start && text ? [{ start, end, text }] : [];
+      return start !== null && end !== null && end > start && text ? [{ start, end, text }] : [];
     })
     .sort((a, b) => a.start - b.start);
 }

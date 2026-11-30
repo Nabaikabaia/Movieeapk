@@ -11,6 +11,7 @@
     "test:updates": "node scripts/test-android-release.mjs",
     "test:android-downloads": "node scripts/test-android-downloads.mjs",
     "test:download-episodes": "node scripts/test-download-episode-navigation.mjs",
+    "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:apk-verifier": "node scripts/test-android-apk-verifier.mjs"
   },
   "devDependencies": {

@@ -31,7 +31,21 @@ import { getStreams, Movie, verifyPluto } from '@/lib/providers';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { useDownloads } from '@/lib/Downloads';
 import { useQuery } from '@tanstack/react-query';
-import { parseCaptions, CaptionCue } from '@/lib/subtitles';
+import {
+  adjustSubtitleFontSize,
+  getActiveCaption,
+  parseCaptions,
+  CaptionCue,
+  selectLocalSubtitles,
+  selectNativeSubtitles,
+  selectProviderSubtitles,
+  selectSubtitlesOff,
+  selectUrlSubtitles,
+  SubtitlePosition,
+  SubtitleSelection,
+  SUBTITLE_COLORS,
+  SUBTITLE_POSITIONS,
+} from '@/lib/subtitles';
 import { NabeesOrbitMark } from '@/lib/ui';
 import { MOVIEBOX_STREAM_HEADERS } from '@/lib/config';
 import { RotateToLandscapeButton, SwipeFeedbackOverlay } from '@/components/PlayerEnhancementOverlays';
@@ -146,18 +160,20 @@ export default function Player() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [controlsLocked, setControlsLocked] = useState(false);
   const [selectedQuality, setSelectedQuality] = useState(String(params.quality || ''));
-  const [subtitleUrl, setSubtitleUrl] = useState(String(params.subtitleUrl || ''));
-  const [subtitleLanguage, setSubtitleLanguage] = useState(String(params.subtitleLanguage || ''));
-  const [localSubtitleText, setLocalSubtitleText] = useState<string | null>(null);
+  const [subtitleSelection, setSubtitleSelection] = useState<SubtitleSelection>(() => {
+    const initialSubtitleUrl = String(params.subtitleUrl || '');
+    return initialSubtitleUrl
+      ? selectUrlSubtitles(initialSubtitleUrl, String(params.subtitleLanguage || ''))
+      : selectSubtitlesOff();
+  });
   const [nativeSubtitleTracks, setNativeSubtitleTracks] = useState<any[]>([]);
-  const [activeNativeSubtitleId, setActiveNativeSubtitleId] = useState('off');
   const [subtitleLoadError, setSubtitleLoadError] = useState('');
   const [subtitleUrlModalOpen, setSubtitleUrlModalOpen] = useState(false);
   const [subtitleUrlInput, setSubtitleUrlInput] = useState('');
   const [subtitleUrlError, setSubtitleUrlError] = useState('');
   const [subtitleFontSize, setSubtitleFontSize] = useState(17);
   const [subtitleColor, setSubtitleColor] = useState('#ffffff');
-  const [subtitlePosition, setSubtitlePosition] = useState<'bottom' | 'middle' | 'top'>('bottom');
+  const [subtitlePosition, setSubtitlePosition] = useState<SubtitlePosition>('bottom');
   const [orientationSupported, setOrientationSupported] = useState(false);
   const [landscapeLocked, setLandscapeLocked] = useState(false);
   const pipSupported = Platform.OS !== 'web' && isPictureInPictureSupported();
@@ -166,9 +182,17 @@ export default function Player() {
   const [scrubTime, setScrubTime] = useState(0);
   const [seekFeedback, setSeekFeedback] = useState<'back' | 'forward' | null>(null);
   const [captions, setCaptions] = useState<CaptionCue[]>([]);
+  const [captionSelection, setCaptionSelection] = useState<SubtitleSelection | null>(null);
   const [subtitleLoading, setSubtitleLoading] = useState(false);
   const [audioTracks, setAudioTracks] = useState<any[]>([]);
   const [activeAudioId, setActiveAudioId] = useState(String(params.audio || 'auto'));
+  const subtitleUrl = subtitleSelection.source === 'provider' || subtitleSelection.source === 'url'
+    ? subtitleSelection.url
+    : '';
+  const subtitleLanguage = subtitleSelection.source === 'native'
+    ? subtitleSelection.language
+    : subtitleSelection.source === 'off' ? '' : subtitleSelection.language;
+  const activeNativeSubtitleId = subtitleSelection.source === 'native' ? subtitleSelection.trackId : 'off';
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const surfaceTapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seekFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -459,12 +483,28 @@ export default function Player() {
     });
     const selectedSubtitleSub = player.addListener('subtitleTrackChange', (event) => {
       const track = event.subtitleTrack;
-      setActiveNativeSubtitleId(track ? String(track.id || track.label || track.language) : 'off');
+      setSubtitleSelection((current) => {
+        if (track) {
+          return selectNativeSubtitles(
+            String(track.id || track.label || track.language || 'native'),
+            String(track.label || track.language || 'Embedded subtitles'),
+          );
+        }
+        return current.source === 'native' ? selectSubtitlesOff() : current;
+      });
     });
     player.timeUpdateEventInterval = 0.5;
     setAudioTracks(player.availableAudioTracks || []);
     setNativeSubtitleTracks(player.availableSubtitleTracks || []);
-    setActiveNativeSubtitleId(player.subtitleTrack ? String(player.subtitleTrack.id || player.subtitleTrack.label || player.subtitleTrack.language) : 'off');
+    if (player.subtitleTrack) {
+      const track = player.subtitleTrack;
+      setSubtitleSelection((current) => current.source === 'off'
+        ? selectNativeSubtitles(
+            String(track.id || track.label || track.language || 'native'),
+            String(track.label || track.language || 'Embedded subtitles'),
+          )
+        : current);
+    }
     setPlayerStatus(player.status);
     setPlaying(player.playing);
     setDuration(player.duration);
@@ -484,23 +524,26 @@ export default function Player() {
 
   const requestedAudio = String(params.audio || '');
   useEffect(() => {
-    if (localSubtitleText !== null) {
-      const parsed = parseCaptions(localSubtitleText);
+    if (subtitleSelection.source === 'local') {
+      const parsed = parseCaptions(subtitleSelection.text);
       setCaptions(parsed);
+      setCaptionSelection(subtitleSelection);
       setSubtitleLoading(false);
       setSubtitleLoadError(parsed.length ? '' : 'No supported SRT or WebVTT captions were found in that file.');
       return undefined;
     }
-    if (!subtitleUrl) {
+    if (subtitleSelection.source !== 'provider' && subtitleSelection.source !== 'url') {
       setCaptions([]);
+      setCaptionSelection(null);
       setSubtitleLoading(false);
       setSubtitleLoadError('');
       return undefined;
     }
+    const selectedUrl = subtitleSelection.url;
     let cancelled = false;
     setSubtitleLoading(true);
     setSubtitleLoadError('');
-    void fetch(subtitleUrl)
+    void fetch(selectedUrl)
       .then((response) => {
         if (!response.ok) throw new Error('Subtitle download failed');
         return response.text();
@@ -509,18 +552,20 @@ export default function Player() {
         if (!cancelled) {
           const parsed = parseCaptions(text);
           setCaptions(parsed);
+          setCaptionSelection(subtitleSelection);
           setSubtitleLoadError(parsed.length ? '' : 'No supported SRT or WebVTT captions were found at that address.');
         }
       })
       .catch(() => {
         if (!cancelled) {
           setCaptions([]);
+          setCaptionSelection(null);
           setSubtitleLoadError('Could not load those subtitles. Check the address and try again.');
         }
       })
       .finally(() => { if (!cancelled) setSubtitleLoading(false); });
     return () => { cancelled = true; };
-  }, [localSubtitleText, subtitleUrl]);
+  }, [subtitleSelection]);
 
   useEffect(() => {
     if (!requestedAudio || requestedAudio === 'auto' || !audioTracks.length) return;
@@ -559,7 +604,10 @@ export default function Player() {
   const progress = duration > 0 && Number.isFinite(duration) ? Math.min(1, currentTime / duration) : 0;
   const bufferedProgress = duration > 0 && Number.isFinite(duration) ? Math.min(1, bufferedTime / duration) : 0;
   const isBuffering = !!url && (playerStatus === 'loading' || playerStatus === 'idle') && !failure;
-  const activeCaption = captions.find((cue) => currentTime >= cue.start && currentTime <= cue.end)?.text;
+  const activeCaption = getActiveCaption(subtitleSelection, captions, currentTime, captionSelection);
+  const showSubtitleLoading = subtitleSelection.source === 'local' || subtitleSelection.source === 'url' || subtitleSelection.source === 'provider'
+    ? subtitleLoading
+    : false;
   const activeVideoTrack = player.videoTrack;
   const videoDimensions = activeVideoTrack?.size
     ? `${activeVideoTrack.size.width} × ${activeVideoTrack.size.height}`
@@ -637,10 +685,7 @@ export default function Player() {
 
   const chooseSubtitle = (nextUrl: string, language: string) => {
     player.subtitleTrack = null;
-    setActiveNativeSubtitleId('off');
-    setSubtitleUrl(nextUrl);
-    setSubtitleLanguage(language);
-    setLocalSubtitleText(null);
+    setSubtitleSelection(selectProviderSubtitles(nextUrl, language));
     setSubtitleLoadError('');
     setSettingsOpen(false);
     revealControls();
@@ -649,10 +694,9 @@ export default function Player() {
   const chooseNativeSubtitle = (track?: any) => {
     const trackId = track ? String(track.id || track.label || track.language || 'native') : 'off';
     player.subtitleTrack = track || null;
-    setActiveNativeSubtitleId(trackId);
-    setSubtitleUrl('');
-    setSubtitleLanguage(track ? String(track.label || track.language || 'Embedded subtitles') : '');
-    setLocalSubtitleText(null);
+    setSubtitleSelection(track
+      ? selectNativeSubtitles(trackId, String(track.label || track.language || 'Embedded subtitles'))
+      : selectSubtitlesOff());
     setSubtitleLoadError('');
     setSettingsOpen(false);
     revealControls();
@@ -683,10 +727,7 @@ export default function Player() {
         return;
       }
       player.subtitleTrack = null;
-      setActiveNativeSubtitleId('off');
-      setSubtitleUrl('');
-      setSubtitleLanguage(asset.name.replace(/\.(srt|vtt)$/i, ''));
-      setLocalSubtitleText(content);
+      setSubtitleSelection(selectLocalSubtitles(content, asset.name.replace(/\.(srt|vtt)$/i, '')));
       setSubtitleLoadError('');
       setSettingsOpen(false);
       revealControls();
@@ -704,10 +745,7 @@ export default function Player() {
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Unsupported protocol');
       setSubtitleUrlError('');
       player.subtitleTrack = null;
-      setActiveNativeSubtitleId('off');
-      setLocalSubtitleText(null);
-      setSubtitleLanguage(parsed.hostname);
-      setSubtitleUrl(value);
+      setSubtitleSelection(selectUrlSubtitles(value, parsed.hostname));
       setSubtitleUrlModalOpen(false);
       setSettingsOpen(false);
       revealControls();
@@ -1035,7 +1073,7 @@ export default function Player() {
                 <Text style={styles.settingSection}>SUBTITLES</Text>
                 <Pressable onPress={() => chooseNativeSubtitle()} style={styles.settingOption}>
                   <Text style={styles.settingOptionLabel}>Off</Text>
-                  {!subtitleUrl && localSubtitleText === null && activeNativeSubtitleId === 'off' ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
+                  {subtitleSelection.source === 'off' ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
                 </Pressable>
                 {nativeSubtitleTracks.map((track, index) => {
                   const id = String(track.id || track.label || track.language || `native-${index}`);
@@ -1050,10 +1088,10 @@ export default function Player() {
                 {subtitleOptions.map((subtitle) => (
                   <Pressable key={subtitle.url} onPress={() => chooseSubtitle(subtitle.url, subtitle.language)} style={styles.settingOption}>
                     <Text numberOfLines={1} style={styles.settingOptionLabel}>{subtitle.language || 'Subtitles'}</Text>
-                    {subtitleUrl === subtitle.url && activeNativeSubtitleId === 'off' ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
+                    {subtitleSelection.source === 'provider' && subtitleSelection.url === subtitle.url ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
                   </Pressable>
                 ))}
-                {localSubtitleText !== null ? (
+                {subtitleSelection.source === 'local' ? (
                   <View style={styles.settingOption}>
                     <Text numberOfLines={1} style={styles.settingOptionLabel}>{subtitleLanguage || 'Imported subtitle file'}</Text>
                     <Ionicons name="checkmark" size={16} color={colors.primary} />
@@ -1089,22 +1127,18 @@ export default function Player() {
                 <View style={styles.subtitleStyleRow}>
                   <Text style={styles.settingOptionLabel}>Text size</Text>
                   <View style={styles.subtitleSizeControl}>
-                    <Pressable onPress={() => setSubtitleFontSize((size) => Math.max(12, size - 1))} accessibilityRole="button" accessibilityLabel="Decrease subtitle text size" style={styles.subtitleStyleButton}>
+                    <Pressable onPress={() => setSubtitleFontSize((size) => adjustSubtitleFontSize(size, -1))} accessibilityRole="button" accessibilityLabel="Decrease subtitle text size" style={styles.subtitleStyleButton}>
                       <Ionicons name="remove" size={16} color="#fff" />
                     </Pressable>
                     <Text style={styles.subtitleSizeValue}>{subtitleFontSize}</Text>
-                    <Pressable onPress={() => setSubtitleFontSize((size) => Math.min(28, size + 1))} accessibilityRole="button" accessibilityLabel="Increase subtitle text size" style={styles.subtitleStyleButton}>
+                    <Pressable onPress={() => setSubtitleFontSize((size) => adjustSubtitleFontSize(size, 1))} accessibilityRole="button" accessibilityLabel="Increase subtitle text size" style={styles.subtitleStyleButton}>
                       <Ionicons name="add" size={16} color="#fff" />
                     </Pressable>
                   </View>
                 </View>
                 <Text style={styles.settingsHint}>Text color</Text>
                 <View style={styles.choiceWrap}>
-                  {[
-                    { label: 'White', value: '#ffffff' },
-                    { label: 'Yellow', value: '#ffe66d' },
-                    { label: 'Cyan', value: '#8be9fd' },
-                  ].map((option) => (
+                  {SUBTITLE_COLORS.map((option) => (
                     <Pressable
                       key={option.value}
                       onPress={() => setSubtitleColor(option.value)}
@@ -1120,7 +1154,7 @@ export default function Player() {
                 </View>
                 <Text style={styles.settingsHint}>Caption position</Text>
                 <View style={styles.choiceWrap}>
-                  {(['bottom', 'middle', 'top'] as const).map((position) => (
+                  {SUBTITLE_POSITIONS.map((position) => (
                     <Pressable
                       key={position}
                       onPress={() => setSubtitlePosition(position)}
@@ -1384,7 +1418,7 @@ export default function Player() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {subtitleLoading ? (
+      {showSubtitleLoading ? (
         <View pointerEvents="none" style={[styles.captionWrap, subtitlePosition === 'top' ? { top: insets.top + 86 } : subtitlePosition === 'middle' ? styles.captionMiddle : { bottom: controlsVisible ? 152 : 62 }]}>
           <Text style={[styles.captionText, { color: subtitleColor, fontSize: subtitleFontSize, lineHeight: subtitleFontSize + 7 }]}>Loading {subtitleLanguage || 'subtitles'}…</Text>
         </View>
