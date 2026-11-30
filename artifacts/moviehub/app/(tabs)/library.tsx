@@ -10,6 +10,7 @@ import{createVideoPlayer,type VideoThumbnail}from'expo-video';
 import{Ionicons}from'@expo/vector-icons';
 import{useColors}from'@/hooks/useColors';
 import{useFavorites}from'@/lib/Favorites';
+import{createThumbnailExtractor}from'@/lib/localVideoPreview';
 import{Empty,Poster}from'@/lib/ui';
 
 type LocalVideo={id:string;name:string;uri:string;modifiedAt:number;source:'picked'|'device'};
@@ -24,52 +25,7 @@ const episodeIdentity=(name:string):EpisodeMatch|null=>{
  return season>0&&episode>0?{series:match[1].replace(/[._-]+/g,' ').trim(),season,episode}:null;
 };
 
-let activeThumbnailJobs=0;
-const thumbnailWaiters:Array<()=>void>=[];
-async function withThumbnailLimit<T>(job:()=>Promise<T>):Promise<T>{
- if(activeThumbnailJobs>=2)await new Promise<void>(resolve=>thumbnailWaiters.push(resolve));
- activeThumbnailJobs++;
- try{return await job();}
- finally{activeThumbnailJobs--;thumbnailWaiters.shift()?.();}
-}
-
-async function extractThumbnail(uri:string):Promise<VideoThumbnail|null>{
- if(Platform.OS==='web')return null;
- return withThumbnailLimit(async()=>{
-  let player:ReturnType<typeof createVideoPlayer>|undefined;
-  try{
-   const videoPlayer=createVideoPlayer(uri);
-   player=videoPlayer;
-   if(videoPlayer.status!=='readyToPlay'){
-    await new Promise<void>((resolve,reject)=>{
-     let settled=false;
-     let timeout:ReturnType<typeof setTimeout>|undefined;
-     let subscription:{remove:()=>void}|undefined;
-     const finish=(error?:Error)=>{
-      if(settled)return;
-      settled=true;
-      if(timeout)clearTimeout(timeout);
-      subscription?.remove();
-      error?reject(error):resolve();
-     };
-     subscription=videoPlayer.addListener('statusChange',event=>{
-      if(event.status==='readyToPlay')finish();
-      else if(event.status==='error')finish(new Error('Video could not be loaded for preview.'));
-     });
-     timeout=setTimeout(()=>finish(new Error('Preview extraction timed out.')),12000);
-     if(videoPlayer.status==='readyToPlay')finish();
-     else if(videoPlayer.status==='error')finish(new Error('Video could not be loaded for preview.'));
-    });
-   }
-   const thumbnails=await videoPlayer.generateThumbnailsAsync([1],{maxWidth:144,maxHeight:108});
-   return thumbnails[0]||null;
-  }catch{
-   return null;
-  }finally{
-   player?.release();
-  }
- });
-}
+const extractThumbnail=createThumbnailExtractor(createVideoPlayer,Platform.OS);
 
 function VideoPreview({uri,name,color,background,onPress}:{uri:string;name:string;color:string;background:string;onPress:()=>void}){
  const[thumbnail,setThumbnail]=useState<VideoThumbnail|null>(null);
