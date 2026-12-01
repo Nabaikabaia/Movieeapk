@@ -35,6 +35,7 @@ import { findMovies, getMovies, isAdultContent, Movie } from '@/lib/providers';
 import { getMovieGenreSlugs, selectDailyMovie } from '@/lib/personalizedRecommendations';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
+import { useHiddenRecommendations } from '@/lib/HiddenRecommendations';
 import { getTourAnchors, subscribeToTourAnchors, type TourAnchorFrame } from '@/lib/FirstRunTourAnchors';
 import { PersonalizedRails } from '@/components/PersonalizedRails';
 import { NabeesOrbitMark, Problem, Rail, RailSkeleton } from '@/lib/ui';
@@ -188,6 +189,7 @@ export default function Home() {
   const queryClient = useQueryClient();
   const { preferences, isReady, setAppTourComplete } = useUserPreferences();
   const { items: watchHistory, isReady: watchHistoryReady } = useWatchHistory();
+  const { items: hiddenRecommendations, isReady: hiddenRecommendationsReady, hide } = useHiddenRecommendations();
   const [tourStep, setTourStep] = useState(0);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourCardLayout, setTourCardLayout] = useState({ width: 0, height: 0 });
@@ -265,6 +267,10 @@ export default function Home() {
     () => new Set(watchHistory.map((item) => String(item.movie.subjectId))),
     [watchHistory],
   );
+  const hiddenIds = useMemo(
+    () => new Set(hiddenRecommendations.map((movie) => String(movie.subjectId))),
+    [hiddenRecommendations],
+  );
   const becauseYouWatched = useMemo(() => recentHistory.map((item, index) => {
     const genreSlugs = recentGenreSlugs[index] || [];
     const seen = new Set<string>();
@@ -275,6 +281,7 @@ export default function Home() {
           !id
           || !movie.title
           || watchedIds.has(id)
+          || hiddenIds.has(id)
           || (preferences.parentalControlsEnabled && isAdultContent(movie))
           || seen.has(id)
         ) return false;
@@ -288,6 +295,7 @@ export default function Home() {
     recentGenreSlugs,
     recentHistory,
     recommendationRowsByGenre,
+    hiddenIds,
     watchedIds,
   ]);
   const youMayLike = useMemo(() => {
@@ -299,6 +307,7 @@ export default function Home() {
           !id
           || !movie.title
           || watchedIds.has(id)
+          || hiddenIds.has(id)
           || (preferences.parentalControlsEnabled && isAdultContent(movie))
           || seen.has(id)
         ) return false;
@@ -306,7 +315,7 @@ export default function Home() {
         return true;
       })
       .slice(0, 12);
-  }, [preferences.parentalControlsEnabled, recommendationGenreQueries, watchedIds]);
+  }, [hiddenIds, preferences.parentalControlsEnabled, recommendationGenreQueries, watchedIds]);
   const dailyCandidates = useMemo(() => [
     ...youMayLike,
     ...(categoryQueries[0]?.data || []),
@@ -316,10 +325,10 @@ export default function Home() {
     youMayLike,
   ]);
   const dailyPick = useMemo(
-    () => selectDailyMovie(dailyCandidates, recommendationDay, watchedIds),
-    [dailyCandidates, recommendationDay, watchedIds],
+    () => selectDailyMovie(dailyCandidates, recommendationDay, new Set([...watchedIds, ...hiddenIds])),
+    [dailyCandidates, hiddenIds, recommendationDay, watchedIds],
   );
-  const personalizedLoading = !watchHistoryReady || !isReady
+  const personalizedLoading = !watchHistoryReady || !hiddenRecommendationsReady || !isReady
     || recommendationGenreQueries.some((query) => query.isFetching)
     || !!categoryQueries[0]?.isFetching;
   const personalizedProviderFailed = recommendationGenreQueries.some((query) => query.isError)
@@ -800,10 +809,12 @@ export default function Home() {
         becauseYouWatched={becauseYouWatched}
         youMayLike={youMayLike}
         dailyPick={dailyPick}
+        hiddenCount={hiddenRecommendations.length}
         loading={personalizedLoading}
         providerFailed={personalizedProviderFailed}
         hasPersonalSignals={watchHistory.length > 0 || recommendationGenreSlugs.length > 0}
         onMovie={openMovie}
+        onHide={hide}
         onChooseGenres={() => router.push('/(tabs)/me' as any)}
         onRetry={() => void refreshCatalog()}
       />

@@ -14,10 +14,12 @@ type PersonalizedRailsProps = {
   becauseYouWatched: WatchedRecommendation[];
   youMayLike: Movie[];
   dailyPick?: Movie;
+  hiddenCount: number;
   loading: boolean;
   providerFailed: boolean;
   hasPersonalSignals: boolean;
   onMovie: (movie: Movie) => void;
+  onHide: (movie: Movie) => void;
   onChooseGenres: () => void;
   onRetry: () => void;
 };
@@ -48,11 +50,13 @@ function MovieSection({
   reason,
   items,
   onMovie,
+  onHide,
 }: {
   title: string;
   reason: string;
   items: Movie[];
   onMovie: (movie: Movie) => void;
+  onHide: (movie: Movie) => void;
 }) {
   if (!items.length) return null;
 
@@ -65,11 +69,35 @@ function MovieSection({
         contentContainerStyle={{ paddingHorizontal: 20 }}
       >
         {items.map((movie, index) => (
-          <Poster
+          <View
             key={movie.subjectId || `${movie.title}-${index}`}
-            movie={movie}
-            onPress={() => onMovie(movie)}
-          />
+            style={{ width: 153, position: 'relative' }}
+          >
+            <Poster movie={movie} onPress={() => onMovie(movie)} />
+            <Pressable
+              onPress={() => onHide(movie)}
+              accessibilityRole="button"
+              accessibilityLabel={`Hide ${movie.title} from recommendations`}
+              testID={`hide-recommendation-${movie.subjectId}`}
+              hitSlop={5}
+              style={({ pressed }) => ({
+                position: 'absolute',
+                top: 7,
+                right: 20,
+                width: 30,
+                height: 30,
+                borderRadius: 15,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: 'rgba(10,10,10,.82)',
+                borderWidth: 1,
+                borderColor: 'rgba(255,255,255,.28)',
+                opacity: pressed ? 0.68 : 1,
+              })}
+            >
+              <Ionicons name="eye-off-outline" size={16} color="#fff" />
+            </Pressable>
+          </View>
         ))}
       </ScrollView>
     </View>
@@ -211,10 +239,12 @@ export function PersonalizedRails({
   becauseYouWatched,
   youMayLike,
   dailyPick,
+  hiddenCount,
   loading,
   providerFailed,
   hasPersonalSignals,
   onMovie,
+  onHide,
   onChooseGenres,
   onRetry,
 }: PersonalizedRailsProps) {
@@ -240,6 +270,7 @@ export function PersonalizedRails({
           reason="Stories with a similar feel, selected from the catalog."
           items={section.items}
           onMovie={onMovie}
+          onHide={onHide}
         />
       ))}
 
@@ -248,6 +279,7 @@ export function PersonalizedRails({
         reason="More to explore, guided by your interests."
         items={youMayLike}
         onMovie={onMovie}
+        onHide={onHide}
       />
 
       {dailyPick ? (
@@ -256,6 +288,7 @@ export function PersonalizedRails({
           reason="One title to make choosing a little easier."
           items={[dailyPick]}
           onMovie={onMovie}
+          onHide={onHide}
         />
       ) : null}
 
@@ -263,8 +296,17 @@ export function PersonalizedRails({
         <ChooseGenresCard onChooseGenres={onChooseGenres} />
       ) : null}
 
-      {!hasRecommendations && hasPersonalSignals ? (
+      {!hasRecommendations && hasPersonalSignals && hiddenCount === 0 ? (
         <RetryCard onRetry={onRetry} providerFailed={providerFailed} />
+      ) : null}
+
+      {!hasRecommendations && hiddenCount > 0 ? (
+        <View style={{ marginHorizontal: 18, marginTop: 24, padding: 15, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: 11 }}>
+          <Ionicons name="eye-off-outline" size={19} color={colors.mutedForeground} />
+          <Text style={{ flex: 1, color: colors.mutedForeground, fontSize: 11, lineHeight: 16 }}>
+            Your hidden titles are saved on this device. You can show them again from Me.
+          </Text>
+        </View>
       ) : null}
 
       <View

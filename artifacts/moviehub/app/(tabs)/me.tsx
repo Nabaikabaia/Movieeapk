@@ -12,6 +12,7 @@ import { useDownloads } from '@/lib/Downloads';
 import { useFavorites } from '@/lib/Favorites';
 import { DownloadNetworkPolicy, useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
+import { useHiddenRecommendations } from '@/lib/HiddenRecommendations';
 import { enableDownloadNotifications, type DownloadNotificationApi } from '@/lib/downloadNotifications';
 
 const NETWORK_CHOICES: Array<{ value: DownloadNetworkPolicy; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
@@ -35,6 +36,7 @@ export default function Me() {
   const { items: favorites } = useFavorites();
   const { items: downloads } = useDownloads();
   const { items: watchHistory, remove: removeFromWatchHistory, clear: clearWatchHistory } = useWatchHistory();
+  const { items: hiddenRecommendations, isReady: hiddenRecommendationsReady, restore: restoreRecommendation } = useHiddenRecommendations();
   const [accountMessage, setAccountMessage] = useState('');
   const [notificationMessage, setNotificationMessage] = useState('');
   const [showNotificationSettings, setShowNotificationSettings] = useState(false);
@@ -200,6 +202,54 @@ export default function Me() {
           </View>
         </View>
       ) : null}
+
+      <View style={{ marginTop: 25 }}>
+        <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 18 }}>Hidden recommendations</Text>
+        <Text style={{ color: colors.mutedForeground, fontSize: 11, lineHeight: 16, marginTop: 3, marginBottom: 10 }}>
+          These titles stay out of your Home picks and are saved only on this device.
+        </Text>
+        {!hiddenRecommendationsReady ? (
+          <Text style={{ color: colors.mutedForeground, fontSize: 11, paddingVertical: 10 }}>Loading hidden titles…</Text>
+        ) : hiddenRecommendations.length ? (
+          <View style={{ gap: 8 }}>
+            {hiddenRecommendations.map((movie) => {
+              const image = movie.cover?.url || movie.coverUrl || movie.poster;
+              return (
+                <View
+                  key={movie.subjectId}
+                  style={{ minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 8, borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
+                >
+                  {image ? (
+                    <Image source={{ uri: image }} contentFit="cover" cachePolicy="disk" transition={160} style={{ width: 43, height: 58, borderRadius: 9, backgroundColor: colors.secondary }} />
+                  ) : (
+                    <View style={{ width: 43, height: 58, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.secondary }}>
+                      <Ionicons name="film-outline" size={18} color={colors.mutedForeground} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={2} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{movie.title}</Text>
+                    <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 4 }}>
+                      {movie.subjectType === 2 ? 'Series' : 'Movie'}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={() => restoreRecommendation(movie.subjectId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Show ${movie.title} in recommendations again`}
+                    testID={`restore-recommendation-${movie.subjectId}`}
+                    hitSlop={8}
+                    style={{ minHeight: 38, justifyContent: 'center', paddingHorizontal: 9 }}
+                  >
+                    <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>Show again</Text>
+                  </Pressable>
+                </View>
+              );
+            })}
+          </View>
+        ) : (
+          <Text style={{ color: colors.mutedForeground, fontSize: 11, paddingVertical: 10 }}>You have not hidden any recommendations.</Text>
+        )}
+      </View>
 
       <View style={{ marginTop: 26 }}>
         <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 18 }}>Downloads</Text>
