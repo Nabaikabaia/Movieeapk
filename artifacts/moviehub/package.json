@@ -13,6 +13,7 @@
     "test:download-episodes": "node scripts/test-download-episode-navigation.mjs",
     "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:pluto": "node scripts/test-pluto-flow.mjs",
+    "test:retired-live-tv": "node scripts/test-retired-live-tv-navigation.mjs",
     "test:local-video-preview": "node scripts/test-local-video-preview.mjs",
     "test:apk-verifier": "node scripts/test-android-apk-verifier.mjs"
   },
