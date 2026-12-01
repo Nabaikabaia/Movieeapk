@@ -18,6 +18,7 @@ import { Platform } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import { DownloadsProvider } from '@/lib/Downloads';
 import { FavoritesProvider } from '@/lib/Favorites';
+import { AuthProvider } from '@/lib/AuthContext';
 import { UserPreferencesProvider } from '@/lib/UserPreferences';
 import { SportsMatchAlertsProvider } from '@/lib/SportsMatchAlerts';
 import { WatchHistoryProvider } from '@/lib/WatchHistory';
@@ -139,6 +140,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
+          <AuthProvider>
           <UserPreferencesProvider>
             <SportsMatchAlertsProvider>
               <WatchHistoryProvider>
@@ -152,6 +154,7 @@ export default function RootLayout() {
               </WatchHistoryProvider>
             </SportsMatchAlertsProvider>
           </UserPreferencesProvider>
+          </AuthProvider>
         </QueryClientProvider>
       </ErrorBoundary>
     </SafeAreaProvider>

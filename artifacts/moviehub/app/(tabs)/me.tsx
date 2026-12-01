@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Alert, Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, AppState, Linking, Platform, Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +14,7 @@ import { DownloadNetworkPolicy, useUserPreferences } from '@/lib/UserPreferences
 import { useWatchHistory } from '@/lib/WatchHistory';
 import { useHiddenRecommendations } from '@/lib/HiddenRecommendations';
 import { enableDownloadNotifications, type DownloadNotificationApi } from '@/lib/downloadNotifications';
+import { useAuth } from '@/lib/AuthContext';
 
 const NETWORK_CHOICES: Array<{ value: DownloadNetworkPolicy; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { value: 'any', label: 'Any network', icon: 'swap-horizontal-outline' },
@@ -32,14 +33,41 @@ export default function Me() {
     togglePreferredGenre,
     setDownloadCompleteNotifications,
     setParentalControlsEnabled,
+    syncStatus,
+    syncConflict,
+    retrySync,
+    resolveSyncConflict,
   } = useUserPreferences();
+  const { user } = useAuth();
   const { items: favorites } = useFavorites();
   const { items: downloads } = useDownloads();
   const { items: watchHistory, remove: removeFromWatchHistory, clear: clearWatchHistory } = useWatchHistory();
   const { items: hiddenRecommendations, isReady: hiddenRecommendationsReady, restore: restoreRecommendation } = useHiddenRecommendations();
-  const [accountMessage, setAccountMessage] = useState('');
   const [notificationMessage, setNotificationMessage] = useState('');
   const [showNotificationSettings, setShowNotificationSettings] = useState(false);
+  const [notificationPermissionGranted, setNotificationPermissionGranted] = useState(false);
+
+  const refreshNotificationPermission = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      setNotificationPermissionGranted(false);
+      return;
+    }
+    try {
+      const Notifications = await import('expo-notifications');
+      const permission = await Notifications.getPermissionsAsync();
+      setNotificationPermissionGranted(permission.granted);
+    } catch {
+      setNotificationPermissionGranted(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshNotificationPermission();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshNotificationPermission();
+    });
+    return () => subscription.remove();
+  }, [refreshNotificationPermission]);
 
   const setNotifications = async (enabled: boolean) => {
     setNotificationMessage('');
@@ -54,12 +82,16 @@ export default function Me() {
     }
     try {
       const Notifications = await import('expo-notifications');
-      const permissionGranted = await enableDownloadNotifications(Notifications as unknown as DownloadNotificationApi, Platform.OS);
+      const currentPermission = await Notifications.getPermissionsAsync();
+      const permissionGranted = currentPermission.granted
+        || await enableDownloadNotifications(Notifications as unknown as DownloadNotificationApi, Platform.OS);
       if (!permissionGranted) {
+        setNotificationPermissionGranted(false);
         setNotificationMessage('Allow notifications in Android settings to receive download progress and completion alerts.');
         setShowNotificationSettings(true);
         return;
       }
+      setNotificationPermissionGranted(true);
       setDownloadCompleteNotifications(true);
     } catch {
       setNotificationMessage('Could not enable notifications. Try again in device settings.');
@@ -67,11 +99,20 @@ export default function Me() {
     }
   };
 
-  const showAccountSetup = () => {
-    const message = 'Guest preferences stay on this device. This workspace has no Supabase account connection, so sign-up and cross-device sync are not enabled yet.';
-    setAccountMessage(message);
-    Alert.alert('Guest profile', message);
-  };
+  const openAccount = () => router.push('/account');
+  const syncLabel = syncStatus === 'synced'
+    ? 'Settings synced to your account.'
+    : syncStatus === 'syncing' || syncStatus === 'loading'
+      ? 'Syncing your settings…'
+      : syncStatus === 'offline'
+        ? 'Saved here; sync will retry when online.'
+        : syncStatus === 'conflict'
+          ? 'Choose which settings to keep.'
+          : syncStatus === 'setup_required'
+            ? 'Account storage needs setup. Your settings stay here.'
+            : syncStatus === 'error'
+              ? 'Sync could not finish. Your settings stay here.'
+              : 'Settings saved on this device.';
 
   const confirmClearWatchHistory = () => {
     Alert.alert(
@@ -100,7 +141,12 @@ export default function Me() {
         </View>
       </View>
 
-      <Pressable onPress={showAccountSetup} testID="account-sync-card" accessibilityRole="button">
+      <Pressable
+        onPress={openAccount}
+        testID="account-sync-card"
+        accessibilityRole="button"
+        accessibilityLabel={user ? 'Manage account and settings sync' : 'Sign in to sync settings'}
+      >
         <LinearGradient
           colors={['rgba(228,17,17,.28)', 'rgba(31,31,34,.8)', 'rgba(31,31,34,.58)']}
           start={{ x: 0, y: 0 }}
@@ -112,17 +158,35 @@ export default function Me() {
               <Ionicons name="cloud-upload-outline" size={22} color={colors.foreground} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 15 }}>Guest profile</Text>
-              <Text style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 3 }}>Saved on this device</Text>
+              <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 15 }}>{user ? 'Signed in' : 'Guest profile'}</Text>
+              <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 3 }}>{user?.email || 'Saved on this device'}</Text>
             </View>
             <Ionicons name="arrow-forward" size={18} color={colors.foreground} />
           </View>
           <Text style={{ color: colors.foreground, fontSize: 11, lineHeight: 17, marginTop: 13 }}>
-            Sign-in and cloud sync can be added after an authorized Supabase account project is connected.
+            {user ? syncLabel : 'Sign in to sync your preferences across devices. Downloads and local videos stay on this phone.'}
           </Text>
         </LinearGradient>
       </Pressable>
-      {accountMessage ? <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 8 }}>{accountMessage}</Text> : null}
+      {user && (syncStatus === 'offline' || syncStatus === 'error' || syncStatus === 'setup_required') ? (
+        <Pressable onPress={retrySync} accessibilityRole="button" testID="me-retry-settings-sync" style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
+          <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>Retry settings sync</Text>
+        </Pressable>
+      ) : null}
+      {user && syncConflict ? (
+        <View style={{ gap: 8, marginTop: 10, padding: 13, borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>Settings differ from your account</Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15 }}>Nothing was overwritten. Choose which settings to keep.</Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable onPress={() => void resolveSyncConflict('device')} testID="me-sync-use-device" accessibilityRole="button" style={{ flex: 1, minHeight: 39, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: colors.secondary }}>
+              <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>Use this device</Text>
+            </Pressable>
+            <Pressable onPress={() => void resolveSyncConflict('account')} testID="me-sync-use-account" accessibilityRole="button" style={{ flex: 1, minHeight: 39, alignItems: 'center', justifyContent: 'center', borderRadius: 11, backgroundColor: colors.primary }}>
+              <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>Use account</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
         {[
@@ -340,7 +404,10 @@ export default function Me() {
       <View style={{ marginTop: 26, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
         <View style={{ flex: 1 }}>
           <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>Download notifications</Text>
-          <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 3 }}>Get quiet progress updates and a notification when a video finishes.</Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 3 }}>Syncs your preference. This phone still needs its own notification permission.</Text>
+          {!notificationPermissionGranted && preferences.downloadCompleteNotifications ? (
+            <Text style={{ color: colors.primary, fontSize: 10, lineHeight: 14, marginTop: 5 }}>Enabled for your account, but not allowed on this phone yet.</Text>
+          ) : null}
           {notificationMessage ? <Text style={{ color: colors.primary, fontSize: 10, lineHeight: 14, marginTop: 6 }}>{notificationMessage}</Text> : null}
           {showNotificationSettings ? (
             <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" accessibilityLabel="Open notification settings" testID="open-notification-settings" style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>

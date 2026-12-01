@@ -15,7 +15,8 @@
     "test:pluto": "node scripts/test-pluto-flow.mjs",
     "test:retired-live-tv": "node scripts/test-retired-live-tv-navigation.mjs",
     "test:local-video-preview": "node scripts/test-local-video-preview.mjs",
-    "test:apk-verifier": "node scripts/test-android-apk-verifier.mjs"
+    "test:apk-verifier": "node scripts/test-android-apk-verifier.mjs",
+    "test:user-settings-sync": "node --experimental-strip-types scripts/test-user-settings-sync.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
@@ -67,6 +68,7 @@
     "@expo-google-fonts/dm-sans": "^0.4.2",
     "@expo-google-fonts/outfit": "^0.4.3",
     "@expo-google-fonts/syne": "^0.4.2",
+    "@supabase/supabase-js": "^2.120.0",
     "expo-brightness": "~58.0.3",
     "expo-document-picker": "~58.0.5",
     "expo-file-system": "~58.0.13",
@@ -78,6 +80,7 @@
     "expo-sharing": "~58.0.24",
     "expo-updates": "~58.0.23",
     "expo-video": "~58.0.14",
+    "react-native-url-polyfill": "^4.0.0",
     "tweetnacl": "^1.0.3"
   }
 }
