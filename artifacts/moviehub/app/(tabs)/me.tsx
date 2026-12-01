@@ -34,7 +34,7 @@ export default function Me() {
   } = useUserPreferences();
   const { items: favorites } = useFavorites();
   const { items: downloads } = useDownloads();
-  const { items: watchHistory } = useWatchHistory();
+  const { items: watchHistory, remove: removeFromWatchHistory, clear: clearWatchHistory } = useWatchHistory();
   const [accountMessage, setAccountMessage] = useState('');
   const [notificationMessage, setNotificationMessage] = useState('');
   const [showNotificationSettings, setShowNotificationSettings] = useState(false);
@@ -69,6 +69,17 @@ export default function Me() {
     const message = 'Guest preferences stay on this device. This workspace has no Supabase account connection, so sign-up and cross-device sync are not enabled yet.';
     setAccountMessage(message);
     Alert.alert('Guest profile', message);
+  };
+
+  const confirmClearWatchHistory = () => {
+    Alert.alert(
+      'Clear watch history?',
+      'This removes all recently watched titles from this device and updates your Home recommendations.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Clear history', style: 'destructive', onPress: clearWatchHistory },
+      ],
+    );
   };
 
   return (
@@ -128,36 +139,62 @@ export default function Me() {
 
       {watchHistory.length ? (
         <View style={{ marginTop: 25 }}>
-          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 18 }}>Recently watched</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 }}>
+            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 18 }}>Recently watched</Text>
+            <Pressable
+              onPress={confirmClearWatchHistory}
+              accessibilityRole="button"
+              accessibilityLabel="Clear watch history"
+              testID="clear-watch-history"
+              hitSlop={8}
+              style={{ paddingHorizontal: 9, paddingVertical: 7 }}
+            >
+              <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>Clear all</Text>
+            </Pressable>
+          </View>
           <Text style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 3, marginBottom: 10 }}>Your last titles stay on this device.</Text>
           <View style={{ gap: 8 }}>
-            {watchHistory.slice(0, 5).map((entry) => {
+            {watchHistory.map((entry) => {
               const movie = entry.movie;
               const image = movie.cover?.url || movie.coverUrl || movie.poster;
               return (
-                <Pressable
+                <View
                   key={movie.subjectId}
-                  onPress={() => router.push({ pathname: '/movie', params: { id: String(movie.subjectId), detailPath: String(movie.detailPath || '') } } as any)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open ${movie.title} from watch history`}
-                  testID={`watch-history-${movie.subjectId}`}
                   style={{ minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, padding: 8, borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
                 >
-                  {image ? (
-                    <Image source={{ uri: image }} contentFit="cover" cachePolicy="disk" transition={160} style={{ width: 43, height: 58, borderRadius: 9, backgroundColor: colors.secondary }} />
-                  ) : (
-                    <View style={{ width: 43, height: 58, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.secondary }}>
-                      <Ionicons name="film-outline" size={18} color={colors.mutedForeground} />
+                  <Pressable
+                    onPress={() => router.push({ pathname: '/movie', params: { id: String(movie.subjectId), detailPath: String(movie.detailPath || '') } } as any)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${movie.title} from watch history`}
+                    testID={`watch-history-${movie.subjectId}`}
+                    style={{ flex: 1, minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 11 }}
+                  >
+                    {image ? (
+                      <Image source={{ uri: image }} contentFit="cover" cachePolicy="disk" transition={160} style={{ width: 43, height: 58, borderRadius: 9, backgroundColor: colors.secondary }} />
+                    ) : (
+                      <View style={{ width: 43, height: 58, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.secondary }}>
+                        <Ionicons name="film-outline" size={18} color={colors.mutedForeground} />
+                      </View>
+                    )}
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{movie.title}</Text>
+                      <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 4 }}>
+                        {entry.season ? `Season ${entry.season} · Episode ${entry.episode || 1}` : 'Movie'}
+                      </Text>
                     </View>
-                  )}
-                  <View style={{ flex: 1 }}>
-                    <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{movie.title}</Text>
-                    <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 4 }}>
-                      {entry.season ? `Season ${entry.season} · Episode ${entry.episode || 1}` : 'Movie'}
-                    </Text>
-                  </View>
-                  <Ionicons name="play-circle-outline" size={22} color={colors.primary} />
-                </Pressable>
+                    <Ionicons name="play-circle-outline" size={22} color={colors.primary} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => removeFromWatchHistory(movie.subjectId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${movie.title} from watch history`}
+                    testID={`remove-watch-history-${movie.subjectId}`}
+                    hitSlop={8}
+                    style={{ width: 34, height: 42, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Ionicons name="close-circle-outline" size={19} color={colors.mutedForeground} />
+                  </Pressable>
+                </View>
               );
             })}
           </View>

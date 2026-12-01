@@ -13,6 +13,8 @@ type WatchHistoryContextValue = {
   items: WatchHistoryItem[];
   isReady: boolean;
   record: (movie: Movie, position?: { season?: number; episode?: number }) => void;
+  remove: (subjectId: string) => void;
+  clear: () => void;
 };
 
 const STORAGE_KEY = 'moviehub-watch-history-v1';
@@ -49,7 +51,15 @@ export function WatchHistoryProvider({ children }: { children: React.ReactNode }
     }, ...current.filter((item) => item.movie.subjectId !== movie.subjectId)].slice(0, 50));
   }, []);
 
-  const value = useMemo(() => ({ items, isReady, record }), [items, isReady, record]);
+  const remove = useCallback((subjectId: string) => {
+    setItems((current) => current.filter((item) => item.movie.subjectId !== subjectId));
+  }, []);
+
+  const clear = useCallback(() => {
+    setItems([]);
+  }, []);
+
+  const value = useMemo(() => ({ items, isReady, record, remove, clear }), [items, isReady, record, remove, clear]);
   return <WatchHistoryContext.Provider value={value}>{children}</WatchHistoryContext.Provider>;
 }
 
