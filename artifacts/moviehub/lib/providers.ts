@@ -315,13 +315,60 @@ export async function getSubtitles(movie: Movie, stream: Stream, season = 0, epi
   }
 }
 export async function getPluto() {
-  const d = await safe(`${PLUTO_API}/channels`);
-  const channels = Array.isArray(d.channels) ? d.channels : [];
-  const flagged = (value: unknown) => value === true || value === 1 || value === '1' || value === 'true';
-  return channels.filter((channel: any) => !flagged(channel.closed) && !flagged(channel.is_nsfw) && !flagged(channel.nsfw));
+  try {
+    const d = await safe(`${PLUTO_API}/channels`);
+    const channels = Array.isArray(d.channels)
+      ? d.channels
+      : Array.isArray(d.data?.channels)
+        ? d.data.channels
+        : Array.isArray(d.data)
+          ? d.data
+          : [];
+    const flagged = (value: unknown) => value === true || value === 1 || value === '1' || value === 'true';
+    const closed = (channel: any) =>
+      [channel.closed, channel.isClosed, channel.is_closed, channel.disabled, channel.unavailable]
+        .some(flagged) ||
+      ['closed', 'offline', 'unavailable', 'disabled', 'inactive'].includes(
+        String(channel.status || channel.state || '').trim().toLowerCase(),
+      );
+    const adult = (channel: any) => {
+      const categories = [channel.category, channel.categories, channel.genre, channel.genres]
+        .flatMap((value) => Array.isArray(value) ? value : [value])
+        .filter(Boolean);
+      return [
+        channel.is_nsfw,
+        channel.nsfw,
+        channel.isNsfw,
+        channel.adult,
+        channel.isAdult,
+        channel.is_adult,
+        channel.isPornographic,
+        channel.isExplicit,
+      ].some(flagged) ||
+        isAdultContent({
+          ...channel,
+          title: channel.title || channel.name,
+          genre: categories,
+          tags: [channel.tags, channel.contentRating, channel.ageRating].flatMap((value) =>
+            Array.isArray(value) ? value : [value],
+          ),
+        });
+    };
+    return channels.filter((channel: any) =>
+      !!channel && typeof channel === 'object' && !closed(channel) && !adult(channel),
+    );
+  } catch {
+    throw new Error('Pluto TV channels could not be loaded. Check your connection and try again.');
+  }
 }
 export async function verifyPluto(id: string) {
-  const d = await safe(`${PLUTO_API}/verify?id=${encodeURIComponent(id)}`);
-  if (!d.ok || !d.m3u8) throw new Error('This live channel is temporarily offline.');
-  return d.m3u8 as string;
+  try {
+    const d = await safe(`${PLUTO_API}/verify?id=${encodeURIComponent(id)}`);
+    if (!d.ok || typeof d.m3u8 !== 'string' || !/^https?:\/\//i.test(d.m3u8)) {
+      throw new Error('This live channel is temporarily offline. Try again or choose another channel.');
+    }
+    return d.m3u8 as string;
+  } catch {
+    throw new Error('This live channel is temporarily offline. Check your connection or try another channel.');
+  }
 }

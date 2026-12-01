@@ -145,6 +145,7 @@ export default function Player() {
     : undefined;
   const [url, setUrl] = useState(initialUrl);
   const [failure, setFailure] = useState('');
+  const [plutoRetry, setPlutoRetry] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [playerStatus, setPlayerStatus] = useState<'idle' | 'loading' | 'readyToPlay' | 'error'>('idle');
   const [currentTime, setCurrentTime] = useState(0);
@@ -298,7 +299,7 @@ export default function Player() {
         if (!cancelled) setFailure(userSafeErrorMessage(error, 'Live channel unavailable. Check your connection and try again.'));
       });
     return () => { cancelled = true; };
-  }, [params.channelId, params.url]);
+  }, [params.channelId, params.url, plutoRetry]);
 
   const player = useVideoPlayer(url ? playerSource(url) : null, (instance) => {
     instance.loop = false;
@@ -468,10 +469,12 @@ export default function Player() {
           player.play();
           return;
         }
-        setFailure(userSafeErrorMessage(
-          event.error?.message,
-          'This video could not be played. Try another source or check your connection.',
-        ));
+        setFailure(isLiveRef.current
+          ? 'This live channel could not be played. It may be offline; try again or choose another channel.'
+          : userSafeErrorMessage(
+            event.error?.message,
+            'This video could not be played. Try another source or check your connection.',
+          ));
       }
     });
     const playSub = player.addListener('playingChange', (event) => setPlaying(event.isPlaying));
@@ -863,6 +866,15 @@ export default function Player() {
     }
   };
   const statusText = displayedFailure || sourceQuery.error?.message || (sourceQuery.isFetching ? 'Finding the best stream…' : 'This video is unavailable.');
+  const retryPlayback = () => {
+    setFailure('');
+    if (params.channelId) {
+      setUrl('');
+      setPlutoRetry((attempt) => attempt + 1);
+    } else {
+      void sourceQuery.refetch();
+    }
+  };
   const navigateEpisode = (target?: number) => {
     if (!target) return;
     triedSourcesRef.current.clear();
@@ -955,7 +967,7 @@ export default function Player() {
             <>
               <Ionicons name="cloud-offline-outline" color={colors.primary} size={34} />
               <Text style={styles.errorTitle}>{statusText}</Text>
-              <Pressable onPress={() => { setFailure(''); void sourceQuery.refetch(); }} style={[styles.retryButton, { backgroundColor: colors.primary }]}>
+              <Pressable onPress={retryPlayback} accessibilityRole="button" testID="player-retry" style={[styles.retryButton, { backgroundColor: colors.primary }]}>
                 <Text style={styles.retryLabel}>Try again</Text>
               </Pressable>
             </>
@@ -1260,7 +1272,15 @@ export default function Player() {
               <View style={styles.errorCard}>
                 <Ionicons name="alert-circle-outline" color="#fff" size={25} />
                 <Text style={styles.errorTitle}>{displayedFailure}</Text>
-                <Pressable onPress={() => { triedSourcesRef.current.clear(); setFailure(''); if (url) player.replace(playerSource(url)); }} style={[styles.retryButton, { backgroundColor: colors.primary }]}>
+                <Pressable onPress={() => {
+                  triedSourcesRef.current.clear();
+                  if (params.channelId) {
+                    retryPlayback();
+                  } else {
+                    setFailure('');
+                    if (url) player.replace(playerSource(url));
+                  }
+                }} accessibilityRole="button" testID="player-retry" style={[styles.retryButton, { backgroundColor: colors.primary }]}>
                   <Text style={styles.retryLabel}>{isPartialDownload ? 'Retry downloaded part' : 'Reload video'}</Text>
                 </Pressable>
               </View>

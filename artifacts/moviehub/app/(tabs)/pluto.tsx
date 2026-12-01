@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -26,7 +26,8 @@ export default function PlutoTV() {
   }, [channels, filter]);
 
   const openChannel = (channel: any) => {
-    const id = String(channel.id || channel._id || channel.slug || channel.name || '');
+    const id = String(channel.id || channel._id || channel.slug || channel.name || channel.title || '');
+    if (!id) return;
     router.push({
       pathname: '/player',
       params: { title: channel.name || channel.title || 'Pluto TV', channelId: id, kind: 'pluto', live: '1' },
@@ -71,6 +72,9 @@ export default function PlutoTV() {
             <Animated.View key={String(channel.id || channel.name || index)} entering={FadeInDown.delay(Math.min(index, 8) * 20).duration(300)}>
               <Pressable
                 onPress={() => openChannel(channel)}
+                accessibilityRole="button"
+                accessibilityLabel={`Play ${channel.name || channel.title || channel.slug || 'live channel'}`}
+                testID={`pluto-channel-${String(channel.id || channel._id || channel.slug || channel.name || index)}`}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
               >
                 {logo ? (
