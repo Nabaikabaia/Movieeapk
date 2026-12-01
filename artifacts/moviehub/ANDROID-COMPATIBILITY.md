@@ -20,3 +20,11 @@ No release APK or Android device is available in this workspace to inspect or
 install directly. In particular, installation on the Infinix X665C has not been
 verified on physical hardware; the CI checks will run when the updated workflow
 is executed in the connected GitHub repository.
+
+## Physical ARMv7 / Android 7 verification
+
+Not verified: this workspace has no Android SDK tools (`adb`), release APK, or
+connected physical device. The device's Android version and ABI could not be
+recorded, and APK installation and app launch were not performed. Do not treat
+the x86_64 API 24 emulator check or APK ABI inspection as a substitute for this
+physical-device result.
