@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useQueries } from '@tanstack/react-query';
 import { useColors } from '@/hooks/useColors';
 import AppUpdatesCard from '@/components/AppUpdatesCard';
 import { GENRES } from '@/lib/catalog';
@@ -15,6 +16,8 @@ import { useWatchHistory } from '@/lib/WatchHistory';
 import { useHiddenRecommendations } from '@/lib/HiddenRecommendations';
 import { enableDownloadNotifications, type DownloadNotificationApi } from '@/lib/downloadNotifications';
 import { useAuth } from '@/lib/AuthContext';
+import { formatMatchTime, getLocalDateKey, getMatchStartDate, getMatches } from '@/lib/sports';
+import { useSportsMatchAlerts } from '@/lib/SportsMatchAlerts';
 
 const NETWORK_CHOICES: Array<{ value: DownloadNetworkPolicy; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { value: 'any', label: 'Any network', icon: 'swap-horizontal-outline' },
@@ -43,9 +46,50 @@ export default function Me() {
   const { items: downloads } = useDownloads();
   const { items: watchHistory, remove: removeFromWatchHistory, clear: clearWatchHistory } = useWatchHistory();
   const { items: hiddenRecommendations, isReady: hiddenRecommendationsReady, restore: restoreRecommendation } = useHiddenRecommendations();
+  const { alerts: savedMatchAlerts, isReady: matchAlertsReady, removeMatchAlert, reconcileMatches } = useSportsMatchAlerts();
   const [notificationMessage, setNotificationMessage] = useState('');
   const [showNotificationSettings, setShowNotificationSettings] = useState(false);
   const [notificationPermissionGranted, setNotificationPermissionGranted] = useState(false);
+  const savedMatchAlertItems = Object.values(savedMatchAlerts).sort((left, right) => {
+    const leftTime = getMatchStartDate(left)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+    const rightTime = getMatchStartDate(right)?.getTime() ?? Number.MAX_SAFE_INTEGER;
+    return leftTime - rightTime;
+  });
+  const savedMatchAlertDates = [...new Set(savedMatchAlertItems.flatMap((alert) => {
+    const startDate = getMatchStartDate(alert);
+    return startDate ? [getLocalDateKey(startDate)] : [];
+  }))];
+  const savedMatchAlertQueries = useQueries({
+    queries: savedMatchAlertDates.map((date) => ({
+      queryKey: ['sports', 'matches', date],
+      queryFn: ({ signal }: { signal: AbortSignal }) => getMatches(undefined, date, signal),
+      staleTime: 20_000,
+      refetchOnMount: 'always' as const,
+      refetchOnReconnect: true,
+      refetchOnWindowFocus: true,
+    })),
+  });
+  const savedMatchAlertMatches = new Map(
+    savedMatchAlertQueries.flatMap((query) => (query.data || []).map((match) => [match.id, match] as const)),
+  );
+  const savedMatchAlertQueryRevision = savedMatchAlertQueries.map((query) => query.dataUpdatedAt).join(':');
+  const savedMatchAlertChecking = !matchAlertsReady || savedMatchAlertQueries.some((query) => query.isFetching);
+  const savedMatchAlertDataUnavailable = savedMatchAlertQueries.some((query) => query.isError);
+  const savedMatchAlertsMissingData = savedMatchAlertItems.some((alert) => !savedMatchAlertMatches.has(alert.matchId));
+
+  useEffect(() => {
+    if (!matchAlertsReady) return;
+    for (const query of savedMatchAlertQueries) {
+      if (query.isSuccess && query.data) void reconcileMatches(query.data);
+    }
+  }, [matchAlertsReady, reconcileMatches, savedMatchAlertQueryRevision]);
+
+  const removeSavedMatchAlert = async (matchId: string) => {
+    const result = await removeMatchAlert(matchId);
+    if (result === 'error') {
+      Alert.alert('Could not remove alert', 'The alert could not be removed from this device. Please try again.');
+    }
+  };
 
   const refreshNotificationPermission = useCallback(async () => {
     if (Platform.OS === 'web') {
@@ -201,6 +245,70 @@ export default function Me() {
             </View>
           </View>
         ))}
+      </View>
+
+      <View style={{ marginTop: 25 }} testID="saved-match-alerts-section">
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 3 }}>
+          <Ionicons name="notifications-outline" size={19} color={colors.primary} />
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 18 }}>Saved match alerts</Text>
+        </View>
+        <Text style={{ color: colors.mutedForeground, fontSize: 11, lineHeight: 16, marginTop: 3, marginBottom: 10 }}>
+          Match reminders are stored only on this device.
+        </Text>
+        {!matchAlertsReady ? (
+          <Text style={{ color: colors.mutedForeground, fontSize: 11, paddingVertical: 10 }}>Loading saved alerts…</Text>
+        ) : savedMatchAlertItems.length ? (
+          <>
+            {savedMatchAlertChecking ? (
+              <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginBottom: 8 }}>Checking the latest match times…</Text>
+            ) : savedMatchAlertDataUnavailable ? (
+              <Text style={{ color: colors.primary, fontSize: 10, lineHeight: 15, marginBottom: 8 }}>Could not refresh the sports schedule. Showing the last saved times.</Text>
+            ) : savedMatchAlertsMissingData ? (
+              <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginBottom: 8 }}>Some matches are not in the current schedule. Their saved times are shown.</Text>
+            ) : null}
+            <View style={{ gap: 8 }}>
+              {savedMatchAlertItems.map((alert) => {
+                const currentMatch = savedMatchAlertMatches.get(alert.matchId);
+                const currentStartTime = currentMatch?.startTime || alert.startTime;
+                const status = currentMatch
+                  ? `${currentMatch.shortStatus} ${currentMatch.status}`.trim()
+                  : alert.status;
+                return (
+                  <View
+                    key={alert.matchId}
+                    style={{ minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
+                  >
+                    <View style={{ width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(228,17,17,.12)' }}>
+                      <Ionicons name="football-outline" size={17} color={colors.primary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={2} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{currentMatch ? `${currentMatch.home.name} vs ${currentMatch.away.name}` : alert.matchTitle}</Text>
+                      <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 3 }}>{currentMatch?.competition || alert.competition}</Text>
+                      <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 10, marginTop: 4 }}>
+                        {formatMatchTime(currentStartTime)}
+                        {status && /postponed|delayed/i.test(status) ? ' · Time may change' : ''}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => { void removeSavedMatchAlert(alert.matchId); }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove alert for ${alert.matchTitle}`}
+                      testID={`remove-saved-match-alert-${alert.matchId}`}
+                      hitSlop={8}
+                      style={{ width: 38, height: 42, alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <Ionicons name="trash-outline" size={17} color={colors.mutedForeground} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+            </View>
+          </>
+        ) : (
+          <Text style={{ color: colors.mutedForeground, fontSize: 11, lineHeight: 16, paddingVertical: 10 }}>
+            No match alerts saved. Add one from an upcoming match in Sports.
+          </Text>
+        )}
       </View>
 
       {watchHistory.length ? (

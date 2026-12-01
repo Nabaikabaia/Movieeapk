@@ -29,6 +29,7 @@ type SportsMatchAlertsContextValue = {
   alerts: Record<string, SportsMatchAlert>;
   isReady: boolean;
   toggleMatchAlert: (match: Match) => Promise<MatchAlertToggleResult>;
+  removeMatchAlert: (matchId: string) => Promise<MatchAlertToggleResult>;
   reconcileMatches: (matches: Match[]) => Promise<void>;
 };
 
@@ -198,6 +199,25 @@ export function SportsMatchAlertsProvider({ children }: { children: React.ReactN
     }
   }), [enqueue, isReady, saveAlerts]);
 
+  const removeMatchAlert = useCallback((matchId: string): Promise<MatchAlertToggleResult> => enqueue(async () => {
+    if (!isReady) return 'error';
+    const current = alertsRef.current;
+    if (!current[matchId]) return 'removed';
+
+    try {
+      if (Platform.OS !== 'web') {
+        const Notifications = await import('expo-notifications');
+        await cancelMatchNotifications(Notifications, matchId);
+      }
+      const next = { ...current };
+      delete next[matchId];
+      await saveAlerts(next);
+      return 'removed';
+    } catch {
+      return 'error';
+    }
+  }), [enqueue, isReady, saveAlerts]);
+
   const reconcileMatches = useCallback((matches: Match[]): Promise<void> => enqueue(async () => {
     if (!isReady || !Object.keys(alertsRef.current).length) return;
     const matchById = new Map(matches.map((match) => [match.id, match]));
@@ -308,10 +328,11 @@ export function SportsMatchAlertsProvider({ children }: { children: React.ReactN
     }
   }), [enqueue, isReady, saveAlerts]);
 
-  const value = useMemo(() => ({ alerts, isReady, toggleMatchAlert, reconcileMatches }), [
+  const value = useMemo(() => ({ alerts, isReady, toggleMatchAlert, removeMatchAlert, reconcileMatches }), [
     alerts,
     isReady,
     toggleMatchAlert,
+    removeMatchAlert,
     reconcileMatches,
   ]);
 
