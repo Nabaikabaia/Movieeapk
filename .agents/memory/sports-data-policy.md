@@ -8,3 +8,9 @@ All sports fixtures, match details, lineups, statistics, events, highlights, and
 **Why:** the user explicitly replaced the previous sports API and rejected hard-coded sports content; offline cache is only a fallback.
 
 **How to apply:** fetch sports content from the configured Sport4 servers, retain query data for offline display, and always revalidate after refresh, screen revisit, or app resume. The documented Sport4 contract has highlights/replays but no editorial-news route; show supported live content rather than inventing news.
+
+Date-filtered fixture responses are partial feeds, so a saved match alert must not be deleted just because its match is absent from the currently selected date.
+
+**Why:** browsing one calendar date cannot establish that matches on other dates were cancelled or completed.
+
+**How to apply:** reconcile alert state only for matches present in a successful response; retain unmatched alerts until their own match is returned or the viewer removes them.

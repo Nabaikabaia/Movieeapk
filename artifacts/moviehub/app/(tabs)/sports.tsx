@@ -21,8 +21,11 @@ import { userSafeErrorMessage } from '@/lib/userErrors';
 import { useSportsMatchAlerts } from '@/lib/SportsMatchAlerts';
 import {
   formatMatchTime,
+  formatLocalDate,
   getMatchState,
   getMatches,
+  getLocalDateKey,
+  addLocalDateDays,
   getSportsHighlights,
   getSportsLeagues,
   Match,
@@ -220,8 +223,10 @@ export default function Sports() {
   const [sportFilter, setSportFilter] = useState<string>('all');
   const [leagueFilter, setLeagueFilter] = useState<string>('all');
   const [matchFilter, setMatchFilter] = useState<MatchFilter>('all');
+  const [selectedDate, setSelectedDate] = useState(() => getLocalDateKey());
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const { reconcileMatches } = useSportsMatchAlerts();
+  const todayDate = getLocalDateKey();
 
   const leaguesQuery = useQuery({
     queryKey: ['sports', 'leagues'],
@@ -232,10 +237,10 @@ export default function Sports() {
     refetchOnWindowFocus: true,
   });
   const matchesQuery = useQuery({
-    queryKey: ['sports', 'matches'],
-    queryFn: ({ signal }) => getMatches(undefined, undefined, signal),
+    queryKey: ['sports', 'matches', selectedDate],
+    queryFn: ({ signal }) => getMatches(undefined, selectedDate, signal),
     staleTime: 20_000,
-    refetchInterval: 30_000,
+    refetchInterval: selectedDate === todayDate ? 30_000 : false,
     refetchOnMount: 'always',
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
@@ -250,7 +255,7 @@ export default function Sports() {
   });
 
   const leagues: SportsLeague[] = leaguesQuery.data || [];
-  const allMatches = matchesQuery.data || [];
+  const allMatches = matchesQuery.isError ? [] : matchesQuery.data || [];
   const categories: SportCategory[] = useMemo(() => {
     const uniqueSports = [...new Set(allMatches.map((match) => match.type).filter(Boolean))];
     return uniqueSports.map((slug) => ({
@@ -297,10 +302,17 @@ export default function Sports() {
   const hasFocusedOnce = useRef(false);
 
   useEffect(() => {
-    if (hasLiveMatches && matchesQuery.data) {
+    if (hasLiveMatches && matchesQuery.data && !matchesQuery.isError) {
       void reconcileMatches(matchesQuery.data);
     }
-  }, [hasLiveMatches, matchesQuery.data, matchesQuery.dataUpdatedAt, reconcileMatches]);
+  }, [hasLiveMatches, matchesQuery.data, matchesQuery.dataUpdatedAt, matchesQuery.isError, reconcileMatches]);
+
+  const changeDate = (nextDate: string) => {
+    setSelectedDate(nextDate);
+    setSportFilter('all');
+    setLeagueFilter('all');
+    setMatchFilter('all');
+  };
 
   useFocusEffect(useCallback(() => {
     if (hasFocusedOnce.current) refresh();
@@ -358,10 +370,41 @@ export default function Sports() {
             <Text style={[styles.title, { color: colors.foreground }]}>Matchday</Text>
             <Text style={[styles.subtitle, { color: colors.mutedForeground }]}>Follow every moment, across every sport.</Text>
           </View>
-          <View style={styles.todayMark}>
-            <Ionicons name="calendar-outline" size={15} color={colors.foreground} />
-            <Text style={[styles.todayText, { color: colors.foreground }]}>Today</Text>
+        </View>
+        <View style={styles.dateNavigator}>
+          <Pressable
+            onPress={() => changeDate(addLocalDateDays(selectedDate, -1))}
+            accessibilityRole="button"
+            accessibilityLabel="Show previous date"
+            style={[styles.dateArrow, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
+            <Ionicons name="chevron-back" size={16} color={colors.foreground} />
+          </Pressable>
+          <View style={styles.dateLabelBlock}>
+            <Text style={[styles.dateEyebrow, { color: colors.mutedForeground }]}>
+              {selectedDate === todayDate ? 'TODAY · LOCAL DATE' : 'LOCAL DATE'}
+            </Text>
+            <Text style={[styles.dateLabel, { color: colors.foreground }]} numberOfLines={1}>
+              {formatLocalDate(selectedDate)}
+            </Text>
           </View>
+          <Pressable
+            onPress={() => changeDate(addLocalDateDays(selectedDate, 1))}
+            accessibilityRole="button"
+            accessibilityLabel="Show next date"
+            style={[styles.dateArrow, { backgroundColor: colors.card, borderColor: colors.border }]}
+          >
+            <Ionicons name="chevron-forward" size={16} color={colors.foreground} />
+          </Pressable>
+          {selectedDate !== todayDate ? (
+            <Pressable
+              onPress={() => changeDate(todayDate)}
+              accessibilityRole="button"
+              style={[styles.todayButton, { backgroundColor: colors.secondary, borderColor: colors.border }]}
+            >
+              <Text style={[styles.todayText, { color: colors.foreground }]}>Today</Text>
+            </Pressable>
+          ) : null}
         </View>
       </View>
 
@@ -528,9 +571,9 @@ export default function Sports() {
       return (
         <View style={[styles.emptyState, { borderColor: colors.border }]}>
           <Ionicons name="cloud-offline-outline" size={24} color={colors.mutedForeground} />
-          <Text style={[styles.emptyTitle, { color: colors.foreground }]}>Fixtures unavailable</Text>
+          <Text style={[styles.emptyTitle, { color: colors.foreground }]}>Date unavailable</Text>
           <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>
-            {userSafeErrorMessage(matchesQuery.error, 'Sports data is temporarily unavailable. Check your connection and retry.')}
+            {`Fixtures for ${formatLocalDate(selectedDate)} could not be loaded. ${userSafeErrorMessage(matchesQuery.error, 'Sports data is temporarily unavailable. Check your connection and retry.')}`}
           </Text>
           <Pressable onPress={() => void matchesQuery.refetch()} style={[styles.retryButton, { backgroundColor: colors.primary }]}>
             <Text style={styles.retryLabel}>Try again</Text>
@@ -610,7 +653,12 @@ const styles = StyleSheet.create({
   headerEyebrow: { fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1.6 },
   title: { marginTop: 3, fontFamily: 'Outfit_800ExtraBold', fontSize: 32, lineHeight: 38 },
   subtitle: { marginTop: 2, fontFamily: 'Outfit_400Regular', fontSize: 11 },
-  todayMark: { marginBottom: 3, height: 34, borderRadius: 17, borderWidth: 1, borderColor: 'rgba(255,255,255,.08)', backgroundColor: 'rgba(255,255,255,.035)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dateNavigator: { marginTop: 14, marginBottom: 3, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dateArrow: { width: 32, height: 34, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  dateLabelBlock: { minWidth: 112, maxWidth: 150, alignItems: 'center' },
+  dateEyebrow: { fontFamily: 'Outfit_700Bold', fontSize: 7, letterSpacing: 0.8 },
+  dateLabel: { marginTop: 2, fontFamily: 'Outfit_700Bold', fontSize: 10, textAlign: 'center' },
+  todayButton: { height: 32, borderRadius: 12, borderWidth: 1, paddingHorizontal: 9, alignItems: 'center', justifyContent: 'center' },
   todayText: { fontFamily: 'Outfit_600SemiBold', fontSize: 10 },
   featuredCard: { marginHorizontal: 16, marginTop: 17, padding: 15, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,.1)', backgroundColor: '#181f1e', overflow: 'hidden' },
   featuredGlow: { position: 'absolute', top: -75, right: -42, width: 190, height: 170, borderRadius: 100, backgroundColor: 'rgba(228,17,17,.13)' },

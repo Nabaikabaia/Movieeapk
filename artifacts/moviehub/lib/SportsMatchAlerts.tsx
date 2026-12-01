@@ -220,9 +220,8 @@ export function SportsMatchAlertsProvider({ children }: { children: React.ReactN
     for (const [matchId, saved] of Object.entries(alertsRef.current)) {
       const match = matchById.get(matchId);
       if (!match) {
-        if (Notifications) await cancelMatchNotifications(Notifications, matchId).catch(() => undefined);
-        delete next[matchId];
-        changed = true;
+        // A feed response may cover only one calendar date. Absence from that
+        // slice does not mean the saved match was cancelled or completed.
         continue;
       }
       const matchState = getMatchState(match);

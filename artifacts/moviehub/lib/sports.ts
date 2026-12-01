@@ -246,6 +246,32 @@ export function getMatchStartDate(match: Pick<Match, 'startTime'>): Date | null 
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+export function getLocalDateKey(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function addLocalDateDays(dateKey: string, days: number): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() + days);
+  return getLocalDateKey(date);
+}
+
+export function formatLocalDate(dateKey: string): string {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  const date = new Date(year, month - 1, day);
+  if (!Number.isFinite(date.getTime())) return dateKey;
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(date);
+}
+
 export function canSetMatchStartAlert(match: Match): boolean {
   const status = `${match.shortStatus} ${match.status}`;
   return getMatchState(match) === 'upcoming'
@@ -386,12 +412,21 @@ export async function getMatches(
       return {} as SportsApiPayload;
     }
   };
+  const includeLiveMatches = !date || date === getLocalDateKey();
   const [payload, livePayload] = await Promise.all([
     fetchSports(`sports/matches?${params.toString()}`, signal, (value) => Array.isArray(value.list)),
-    optionalRequest('sports/live?page=1&perPage=100'),
+    includeLiveMatches
+      ? optionalRequest('sports/live?page=1&perPage=100')
+      : Promise.resolve({} as SportsApiPayload),
   ]);
   const uniqueMatches = new Map<string, ApiObject>();
-  [...(payload.list || []), ...(livePayload.list || [])].forEach((raw) => {
+  const liveMatches = (livePayload.list || []).filter((raw) => {
+    if (!date) return true;
+    const startTime = asText(raw.startTime || raw.arrangedTime);
+    const timestamp = parseMatchDate(startTime);
+    return timestamp > 0 && getLocalDateKey(new Date(timestamp)) === date;
+  });
+  [...(payload.list || []), ...liveMatches].forEach((raw) => {
     const id = asText(raw.id);
     if (id) uniqueMatches.set(id, raw);
   });
