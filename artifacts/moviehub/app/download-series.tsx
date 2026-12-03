@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import { userSafeErrorMessage } from '@/lib/userErrors';
-import { getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
+import { episodeBelongsToSeries, getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
 
 const bytesLabel = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
   : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(0)} MB`
@@ -24,8 +24,7 @@ export default function DownloadSeriesScreen() {
   const posterUrl = Array.isArray(params.posterUrl) ? params.posterUrl[0] : params.posterUrl;
   const { items, pause, resume, retry, remove } = useDownloads();
   const episodes = useMemo(() => sortEpisodesNumerically(items.filter((item) => {
-    const identity = getEpisodeIdentity(item);
-    return !!identity && (identity.seriesKey === seriesKey || identity.seriesTitle.toLowerCase() === (seriesTitle || '').toLowerCase());
+    return episodeBelongsToSeries(item, seriesKey, seriesTitle);
   })), [items, seriesKey, seriesTitle]);
   const seasons = useMemo(() => {
     const map = new Map<number, DownloadItem[]>();

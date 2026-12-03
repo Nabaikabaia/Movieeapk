@@ -20,7 +20,7 @@ function loadTypeScriptModule(filename) {
 }
 
 try {
-  const { getEpisodeIdentity, groupEpisodesBySeries, sortEpisodesNumerically } =
+  const { episodeBelongsToSeries, getEpisodeIdentity, groupEpisodesBySeries, sortEpisodesNumerically } =
     loadTypeScriptModule('downloadEpisodes.ts');
   const { createViewDownloadsAction } = loadTypeScriptModule('downloadNavigation.ts');
 
@@ -81,6 +81,39 @@ try {
   );
   assert.deepEqual(grouped.movies.map((item) => item.id), ['film']);
 
+  const sameTitleDifferentSeries = episode('explicit-2', 'Another ignored title', {
+    seriesKey: 'catalog-99',
+    seriesTitle: 'North Shore',
+    season: 1,
+    episode: 1,
+    episodeTitle: 'A Different Beginning',
+  });
+  assert.equal(
+    episodeBelongsToSeries(explicit, 'catalog-42', 'North Shore'),
+    true,
+    'an explicitly identified episode must remain in its own series',
+  );
+  assert.equal(
+    episodeBelongsToSeries(sameTitleDifferentSeries, 'catalog-42', 'North Shore'),
+    false,
+    'a different explicit series must not match by display title',
+  );
+  assert.equal(
+    episodeBelongsToSeries(legacyOne, 'catalog-42', 'North Shore'),
+    true,
+    'legacy title-only episodes must remain available to a matching identified series',
+  );
+  assert.equal(
+    episodeBelongsToSeries(explicit, 'legacy:north shore', 'North Shore'),
+    false,
+    'a legacy title group must not absorb an explicitly identified same-title series',
+  );
+  assert.equal(
+    episodeBelongsToSeries(legacyTwo, 'legacy:north shore', 'North Shore'),
+    true,
+    'legacy title-only episodes must remain in their own title-based group',
+  );
+
   const routes = [];
   const action = createViewDownloadsAction((route) => routes.push(route));
   assert.equal(action.text, 'View Downloads');
@@ -99,6 +132,7 @@ try {
   const downloadsSource = readFileSync(path.join(projectDir, 'components', 'DownloadsScreen.tsx'), 'utf8');
   assert.match(downloadsSource, /groupEpisodesBySeries\(visibleItems\)/, 'Downloads must use the tested series grouping');
   const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
+  assert.match(seriesSource, /episodeBelongsToSeries\(item, seriesKey, seriesTitle\)/, 'series details must use the tested series matching rule');
   assert.match(seriesSource, /sortEpisodesNumerically\(items\.filter/, 'series details must use the tested numeric ordering');
 
   console.log('Episode and Downloads checks passed: numeric ordering, explicit and legacy grouping, and movie/episode confirmation navigation.');
