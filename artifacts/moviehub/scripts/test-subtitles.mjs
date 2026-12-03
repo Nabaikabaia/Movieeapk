@@ -35,6 +35,18 @@ try {
     SUBTITLE_POSITIONS,
   } = loadTypeScriptModule('subtitles.ts');
 
+  const sampleVideoPath = path.join(projectDir, 'qa-media', 'moviehub-qa-subtitle-sample.mp4');
+  const sampleSubtitlePath = path.join(projectDir, 'qa-media', 'moviehub-qa-subtitle-sample.srt');
+  const sampleVideoSize = readFileSync(sampleVideoPath).byteLength;
+  assert.ok(sampleVideoSize > 0 && sampleVideoSize < 1024 * 1024, 'the QA video should exist and remain under 1 MB');
+  const sampleCues = parseCaptions(readFileSync(sampleSubtitlePath, 'utf8'));
+  assert.deepEqual(sampleCues, [
+    { start: 1, end: 3, text: 'Caption one: white text at the bottom.' },
+    { start: 4, end: 6, text: 'Caption two appears after a one-second gap.' },
+    { start: 7, end: 9, text: 'Check size, contrast, and line wrapping.' },
+    { start: 10, end: 12, text: 'End of subtitle QA sample.' },
+  ], 'the QA SRT should preserve its documented cue timing');
+
   const srt = '\uFEFF1\r\n00:00:01,250 --> 00:00:03,500\r\n<b>Hello</b> &amp; welcome\r\n\r\n2\r\n00:00:04,000 --> 00:00:05,000\r\nSecond cue';
   assert.deepEqual(parseCaptions(srt), [
     { start: 1.25, end: 3.5, text: 'Hello & welcome' },

@@ -1,0 +1,15 @@
+1
+00:00:01,000 --> 00:00:03,000
+Caption one: white text at the bottom.
+
+2
+00:00:04,000 --> 00:00:06,000
+Caption two appears after a one-second gap.
+
+3
+00:00:07,000 --> 00:00:09,000
+Check size, contrast, and line wrapping.
+
+4
+00:00:10,000 --> 00:00:12,000
+End of subtitle QA sample.
