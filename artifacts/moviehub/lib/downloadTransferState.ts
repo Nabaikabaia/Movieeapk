@@ -4,7 +4,7 @@ export type NativeDownloadTransferState = {
   state: 'queued' | 'downloading' | 'paused' | 'complete' | 'error' | 'cancelled';
   bytes: number;
   total: number;
-  pauseReason?: 'user' | 'network' | 'policy' | 'interrupted';
+  pauseReason?: 'user' | 'network' | 'policy' | 'interrupted' | 'storage';
   error?: string;
 };
 

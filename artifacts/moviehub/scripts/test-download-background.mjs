@@ -81,6 +81,9 @@ try {
   assert.match(pluginService, /status != HttpURLConnection\.HTTP_PARTIAL/, 'background resume must reject a server that ignores Range');
   assert.match(pluginService, /rangeTotal <= rangeEnd/, 'background resume must validate the complete Content-Range before appending');
   assert.match(pluginService, /currentNetworkReason/, 'background transfers must keep enforcing the selected network');
+  assert.match(pluginService, /usableSpace/, 'background transfers must monitor free device storage');
+  assert.match(pluginService, /STORAGE_CRITICAL_BYTES/, 'background transfers must stop before storage is exhausted');
+  assert.match(pluginService, /"storage" -> "Your phone is almost out of space/, 'storage stops must report a clear URL-free recovery message');
   assert.match(pluginService, /DownloadTransferStore\.save/, 'native progress must survive JavaScript suspension');
   assert.match(pluginModule, /!DownloadForegroundService\.isRunning/, 'a transfer left behind by a stopped process must restore as paused');
   assert.match(screen, /Android notifications are off/);

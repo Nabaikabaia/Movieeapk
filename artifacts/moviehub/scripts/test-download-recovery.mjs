@@ -22,6 +22,10 @@ function loadTypeScriptModule(filename) {
 try {
   const {
     checkByteRangeSupport,
+    DOWNLOAD_STORAGE_CRITICAL_BYTES,
+    DOWNLOAD_STORAGE_WARNING_BYTES,
+    getDownloadStorageGate,
+    getDownloadStorageLevel,
     getDownloadNetworkCondition,
     getDownloadPauseMessage,
     getNetworkAvailability,
@@ -46,6 +50,18 @@ try {
   assert.equal(getDownloadPauseMessage('restricted', 'wifi'), 'Waiting for Wi-Fi');
   assert.equal(getDownloadPauseMessage('restricted', 'cellular'), 'Waiting for mobile data');
 
+  assert.equal(getDownloadStorageLevel(DOWNLOAD_STORAGE_WARNING_BYTES - 1), 'low');
+  assert.equal(getDownloadStorageLevel(DOWNLOAD_STORAGE_CRITICAL_BYTES), 'critical');
+  assert.equal(getDownloadStorageLevel(Number.NaN), 'unknown');
+  assert.equal(getDownloadStorageGate(DOWNLOAD_STORAGE_WARNING_BYTES - 1), 'warn',
+    'low available storage must require an explicit warning confirmation');
+  assert.equal(getDownloadStorageGate(DOWNLOAD_STORAGE_WARNING_BYTES - 1, true), 'allow',
+    'a confirmed low-space warning may proceed while storage is not critical');
+  assert.equal(getDownloadStorageGate(DOWNLOAD_STORAGE_CRITICAL_BYTES), 'block',
+    'critically low storage must block new and resumed transfers');
+  assert.equal(getDownloadStorageGate(Number.NaN), 'block',
+    'unknown free space must fail closed before a transfer starts');
+
   assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'network' }), true);
   assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'policy' }), true);
   assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'user' }), false);
@@ -60,6 +76,16 @@ try {
   assert.equal(restoredAndroid.resumeData, '128',
     'Android should rebuild the byte offset from its partial file after an app restart');
   assert.equal(restoredAndroid.resumeUnsupported, false);
+  const restoredStorageStop = restoreDownloadCheckpoint({
+    id: 'movie-storage', state: 'paused', bytes: 128, uri: 'file:///movie-storage.mp4',
+    pauseReason: 'storage', error: 'Your phone is almost out of space.',
+  }, 'android', 128);
+  assert.equal(restoredStorageStop.state, 'paused');
+  assert.equal(restoredStorageStop.pauseReason, 'storage');
+  assert.equal(restoredStorageStop.resumeData, '128',
+    'a storage-interrupted Android partial must retain its byte offset for safe recovery');
+  assert.equal(restoredStorageStop.resumeUnsupported, false,
+    'a valid Android partial should remain resumable after a storage stop');
   const restoredIos = restoreDownloadCheckpoint({
     id: 'movie-2', state: 'downloading', bytes: 128, uri: 'file:///movie.mp4',
   }, 'ios', 128);
@@ -124,6 +150,16 @@ try {
     'intentional Expo pause cancellation must not be reported as a download failure');
   assert.match(downloadsSource, /checkByteRangeSupport/,
     'resuming a partial file must verify byte-range support first');
+  assert.match(downloadsSource, /FS\.getFreeDiskStorageAsync/,
+    'storage must be checked before starting and during active downloads');
+  assert.match(downloadsSource, /DOWNLOAD_STORAGE_CRITICAL_MESSAGE/,
+    'a critically low storage stop must show a clear URL-free message');
+  assert.match(downloadsSource, /lowStorageConfirmedUntil/,
+    'viewers must explicitly confirm a low-space warning before starting');
+  assert.match(downloadsSource, /pause\(item\.id,'storage'\)/,
+    'active transfers must pause safely when storage becomes critical');
+  assert.match(downloadsSource, /getDownloadStorageGate\(freeBytes,confirmed\)/,
+    'new and resumed transfers must be blocked when storage is critically low');
   assert.match(downloadsSource, /No internet connection/);
   assert.match(downloadsSource, /restoreDownloadCheckpoint/,
     'partial progress should be restored after reopening the app');
@@ -144,7 +180,7 @@ try {
   assert.match(sheetSource, /testID="action-cancel-download"/);
   assert.match(sheetSource, /'confirm-cancel-download'/);
 
-  console.log('Download recovery checks passed: offline state, auto-resume rules, app-restart checkpoints, byte-range safety, URL-free errors, and custom delete confirmation.');
+  console.log('Download recovery checks passed: storage warnings and gates, storage-interrupted partial recovery, offline state, app-restart checkpoints, byte-range safety, URL-free errors, and custom delete confirmation.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

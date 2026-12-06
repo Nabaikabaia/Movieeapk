@@ -27,6 +27,7 @@ class DownloadForegroundService : Service() {
     const val ACTION_ID = "downloadId"
     const val CHANNEL_ID = "download-progress"
     private const val NOTIFICATION_ID = 4721
+    private const val STORAGE_CRITICAL_BYTES = 150L * 1024 * 1024
     @Volatile var isRunning = false
       private set
   }
@@ -181,6 +182,12 @@ class DownloadForegroundService : Service() {
             }
             val now = System.currentTimeMillis()
             if (now - lastNetworkCheck >= 2_000) {
+              val availableBytes = file.parentFile?.usableSpace ?: filesDir.usableSpace
+              if (availableBytes <= STORAGE_CRITICAL_BYTES) {
+                output.flush()
+                finishStopped(transfer, "storage", file.length())
+                return
+              }
               val blocked = currentNetworkReason(transfer.optString("networkConstraint"))
               if (blocked != null) {
                 synchronized(stopRequests) { stopRequests[id] = blocked }
@@ -252,7 +259,12 @@ class DownloadForegroundService : Service() {
       transfer.put("state", "paused")
       transfer.put("bytes", bytes)
       transfer.put("pauseReason", reason)
-      transfer.put("error", if (reason == "user") JSONObject.NULL else if (reason == "network") "No internet connection" else "Waiting for the selected network")
+       transfer.put("error", when (reason) {
+         "user" -> JSONObject.NULL
+         "network" -> "No internet connection"
+         "storage" -> "Your phone is almost out of space. The download was stopped safely. Free space before resuming; the saved partial is kept when possible."
+         else -> "Waiting for the selected network"
+       })
     }
     DownloadTransferStore.save(this, transfer)
     emitState(id)

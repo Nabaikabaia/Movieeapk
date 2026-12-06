@@ -17,6 +17,11 @@ import {
 } from './downloadForeground';
 import {
   checkByteRangeSupport,
+  DOWNLOAD_STORAGE_CRITICAL_BYTES,
+  DOWNLOAD_STORAGE_CRITICAL_MESSAGE,
+  DOWNLOAD_STORAGE_WARNING_MESSAGE,
+  getDownloadStorageGate,
+  getDownloadStorageLevel,
   getDownloadNetworkCondition,
   getDownloadPauseMessage,
   restoreDownloadCheckpoint,
@@ -51,7 +56,7 @@ export type DownloadItem = DownloadMetadata & {
   total: number;
   state: 'queued'|'downloading'|'paused'|'complete'|'error'|'cancelled';
   resumeData?: string;
-  pauseReason?: 'user'|'network'|'policy'|'interrupted';
+  pauseReason?: 'user'|'network'|'policy'|'interrupted'|'storage';
   resumeUnsupported?: boolean;
   error?: string;
   watchedSeconds?: number;
@@ -80,6 +85,8 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
   const tasks=useRef(new Map<string,FS.DownloadResumable>());
   const pausing=useRef(new Set<string>());
   const resuming=useRef(new Set<string>());
+   const lowStorageConfirmedUntil=useRef(0);
+   const storageCheckAt=useRef(0);
    const notificationEnabled = useRef(preferences.downloadCompleteNotifications);
    notificationEnabled.current = preferences.downloadCompleteNotifications;
    const notificationManager = useMemo(() => createDownloadNotificationManager({
@@ -101,6 +108,36 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
     const next=itemsRef.current.map(item=>item.id===id?fn(item):item);
     return commitItems(next);
   },[commitItems]);
+   const checkDownloadStorage=useCallback(async()=>{
+     let freeBytes:number;
+     try{
+       freeBytes=await FS.getFreeDiskStorageAsync();
+     }catch{
+       Alert.alert('Storage status unavailable','Moviehub could not check free space. Check your phone storage and try again.');
+       return false;
+     }
+     const confirmed=Date.now()<lowStorageConfirmedUntil.current;
+     const gate=getDownloadStorageGate(freeBytes,confirmed);
+     if(gate==='allow'){
+       if(getDownloadStorageLevel(freeBytes)==='ok')lowStorageConfirmedUntil.current=0;
+       return true;
+     }
+     if(gate==='block'){
+       Alert.alert(
+         getDownloadStorageLevel(freeBytes)==='critical'?'Phone storage is critically low':'Storage status unavailable',
+         getDownloadStorageLevel(freeBytes)==='critical'
+           ?DOWNLOAD_STORAGE_CRITICAL_MESSAGE
+           :'Moviehub could not confirm available storage. Check your phone storage and try again.',
+       );
+       return false;
+     }
+     return new Promise<boolean>(resolve=>{
+       Alert.alert('Low phone storage',DOWNLOAD_STORAGE_WARNING_MESSAGE,[
+         {text:'Cancel',style:'cancel',onPress:()=>resolve(false)},
+         {text:'Download anyway',onPress:()=>{lowStorageConfirmedUntil.current=Date.now()+90_000;resolve(true);}},
+       ],{cancelable:true,onDismiss:()=>resolve(false)});
+     });
+   },[]);
    const canDownloadNow=useCallback(async()=>{
      if(!preferencesReady){Alert.alert('Settings are still loading','Wait a moment, then try the download again.');return false;}
       if(!loaded.current){Alert.alert('Downloads are still loading','Wait a moment, then try again.');return false;}
@@ -112,7 +149,7 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
      try{
        const network=await Network.getNetworkStateAsync();
         const condition=getDownloadNetworkCondition(network,preferences.downloadNetwork);
-        if(condition==='online'){blockedAlertShown.current=false;return true;}
+         if(condition==='online'){blockedAlertShown.current=false;return checkDownloadStorage();}
        if(!blockedAlertShown.current)Alert.alert(
           condition==='offline'?'No internet connection'
             :condition==='unknown'?'Network status unavailable'
@@ -130,7 +167,7 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
        blockedAlertShown.current=true;
        return false;
      }
-    },[preferences.downloadNetwork,preferencesReady]);
+     },[checkDownloadStorage,preferences.downloadNetwork,preferencesReady]);
     const clearProgressNotification=notificationManager.clear;
     const notifyProgress=notificationManager.progress;
     const notifyComplete=notificationManager.complete;
@@ -327,7 +364,7 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       const watchProgress=watchedSeconds/duration;
       void replace(id,item=>({...item,watchedSeconds,durationSeconds:duration,watchProgress})).catch(()=>undefined);
     },[replace]);
-    const pause=useCallback(async(id:string,reason:'user'|'network'|'policy'='user')=>{
+     const pause=useCallback(async(id:string,reason:'user'|'network'|'policy'|'storage'='user')=>{
       if(pausing.current.has(id))return;
       const item=itemsRef.current.find(candidate=>candidate.id===id);
       if(!item||item.state!=='downloading')return;
@@ -346,9 +383,10 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         tasks.current.delete(id);
         const bytes=await readPartialBytes(item.uri,item.bytes);
         const resumeUnsupported=bytes>0&&!resumeData;
-        const error=resumeUnsupported
+         const error=resumeUnsupported
           ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
-          :reason==='user'?undefined
+           :reason==='storage'?DOWNLOAD_STORAGE_CRITICAL_MESSAGE
+             :reason==='user'?undefined
             :getDownloadPauseMessage(reason==='network'?'offline':'restricted',preferences.downloadNetwork);
         const checkpoint={
           ...item,
@@ -374,7 +412,25 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       }finally{
         pausing.current.delete(id);
       }
-    },[clearProgressNotification,preferences.downloadNetwork,readPartialBytes,replace]);
+     },[clearProgressNotification,preferences.downloadNetwork,readPartialBytes,replace]);
+     useEffect(()=>{
+       if(Platform.OS==='web'||Platform.OS==='android')return undefined;
+       const interval=setInterval(()=>{
+         if(Date.now()-storageCheckAt.current<5_000)return;
+         const active=itemsRef.current.filter(item=>item.state==='downloading');
+         if(!active.length)return;
+         storageCheckAt.current=Date.now();
+         void FS.getFreeDiskStorageAsync().then(freeBytes=>{
+           if(freeBytes>DOWNLOAD_STORAGE_CRITICAL_BYTES)return;
+           for(const item of itemsRef.current){
+             if(item.state==='downloading')void pause(item.id,'storage');
+           }
+         }).catch(()=>{
+           // The initial storage check fails closed; keep active transfers running on a transient probe failure.
+         });
+       },5_000);
+       return()=>clearInterval(interval);
+     },[pause]);
     const resume=useCallback(async(id:string)=>{
       if(Platform.OS==='web'||resuming.current.has(id)||tasks.current.has(id))return;
       const item=itemsRef.current.find(candidate=>candidate.id===id);

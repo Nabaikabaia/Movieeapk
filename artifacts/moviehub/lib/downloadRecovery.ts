@@ -2,6 +2,31 @@ export type DownloadNetworkPreference = 'any' | 'wifi' | 'cellular';
 export type DownloadNetworkAvailability = 'online' | 'offline' | 'unknown';
 export type DownloadNetworkCondition = DownloadNetworkAvailability | 'restricted';
 
+export const DOWNLOAD_STORAGE_WARNING_BYTES = 1024 ** 3;
+export const DOWNLOAD_STORAGE_CRITICAL_BYTES = 150 * 1024 ** 2;
+
+export type DownloadStorageLevel = 'ok' | 'low' | 'critical' | 'unknown';
+export type DownloadStorageGate = 'allow' | 'warn' | 'block';
+
+export function getDownloadStorageLevel(freeBytes: number): DownloadStorageLevel {
+  if (!Number.isFinite(freeBytes) || freeBytes < 0) return 'unknown';
+  if (freeBytes <= DOWNLOAD_STORAGE_CRITICAL_BYTES) return 'critical';
+  if (freeBytes < DOWNLOAD_STORAGE_WARNING_BYTES) return 'low';
+  return 'ok';
+}
+
+export function getDownloadStorageGate(freeBytes: number, lowStorageConfirmed = false): DownloadStorageGate {
+  const level = getDownloadStorageLevel(freeBytes);
+  if (level === 'unknown' || level === 'critical') return 'block';
+  if (level === 'low' && !lowStorageConfirmed) return 'warn';
+  return 'allow';
+}
+
+export const DOWNLOAD_STORAGE_WARNING_MESSAGE =
+  'Your phone has less than 1 GB available. A video download may use most of this space.';
+export const DOWNLOAD_STORAGE_CRITICAL_MESSAGE =
+  'Your phone is almost out of space. The download was stopped safely. Free space before resuming; the saved partial is kept when possible.';
+
 export type DownloadNetworkSnapshot = {
   type?: string;
   isConnected?: boolean;
