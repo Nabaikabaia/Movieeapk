@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Linking, NativeModules, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Sharing from 'expo-sharing';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import DownloadActionSheet from '@/components/DownloadActionSheet';
+import DownloadSelectionSheet from '@/components/DownloadSelectionSheet';
 import { PlaybackOptionsPanel } from '@/components/PlaybackOptionsPanel';
 import type { AudioOption, Movie } from '@/lib/providers';
 import { findMovies, getDetails, getStreams, getSubtitles } from '@/lib/providers';
@@ -27,6 +28,8 @@ import { userSafeErrorMessage } from '@/lib/userErrors';
 import { episodeBelongsToSeries, getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
 import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
 import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
+import { getCompletedLocalFileUris, getCompletedLocalFileUri } from '@/lib/downloadSharing';
+import { getSelectedDownloadItems, selectAllDownloadIds, toggleDownloadSelection } from '@/lib/downloadSelection';
 
 const bytesLabel = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
   : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(0)} MB`
@@ -42,8 +45,11 @@ export default function DownloadSeriesScreen() {
   const seriesTitle = Array.isArray(params.seriesTitle) ? params.seriesTitle[0] : params.seriesTitle;
   const posterUrl = Array.isArray(params.posterUrl) ? params.posterUrl[0] : params.posterUrl;
   const detailPath = Array.isArray(params.detailPath) ? params.detailPath[0] : params.detailPath;
-  const { items, pause, resume, retry, cancel, remove, start: startDownload, canStart } = useDownloads();
+  const { items, pause, resume, retry, cancel, remove, removeMany, start: startDownload, canStart } = useDownloads();
   const [actionItem, setActionItem] = useState<DownloadItem | null>(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectionActionsVisible, setSelectionActionsVisible] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
@@ -58,6 +64,11 @@ export default function DownloadSeriesScreen() {
   const episodes = useMemo(() => sortEpisodesNumerically(items.filter((item) => {
     return episodeBelongsToSeries(item, seriesKey, seriesTitle);
   })), [items, seriesKey, seriesTitle]);
+  const selectedItems = useMemo(
+    () => getSelectedDownloadItems(episodes, selectedIds),
+    [episodes, selectedIds],
+  );
+  const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const seasons = useMemo(() => {
     const map = new Map<number, DownloadItem[]>();
     episodes.forEach((item) => {
@@ -411,6 +422,54 @@ export default function DownloadSeriesScreen() {
     }
   };
 
+  const shareSelectedFiles = async () => {
+    const uris = getCompletedLocalFileUris(selectedItems, Platform.OS);
+    if (!uris.length) {
+      Alert.alert('Nothing ready to share', 'Only completed episodes with a saved video file can be shared.');
+      return;
+    }
+    const shareableItems = selectedItems.filter((item) => !!getCompletedLocalFileUri(item, Platform.OS));
+    if (uris.length === 1) {
+      await shareEpisode(shareableItems[0]);
+      return;
+    }
+    const shareModule = NativeModules.MoviehubDownloadShare;
+    if (Platform.OS !== 'android' || typeof shareModule?.shareFiles !== 'function') {
+      Alert.alert('Update needed', 'Sharing multiple episodes together requires the latest installed Android app.');
+      return;
+    }
+    try {
+      await shareModule.shareFiles(uris, `Share ${uris.length} ${title} episodes`);
+    } catch (error) {
+      Alert.alert('Could not share episodes', userSafeErrorMessage(error, 'Try again after checking device storage.'));
+    }
+  };
+
+  const deleteSelectedFiles = async () => {
+    try {
+      await removeMany(selectedItems.map((item) => item.id));
+      setSelectedIds([]);
+      setSelectionMode(false);
+      setSelectionActionsVisible(false);
+    } catch {
+      Alert.alert('Could not delete episodes', 'Some selected episodes could not be removed. Try again.');
+    }
+  };
+
+  const toggleSelectedItems = (ids: string[]) => {
+    setSelectedIds((current) => toggleDownloadSelection(current, ids));
+  };
+
+  const selectAllEpisodes = () => {
+    setSelectedIds((current) => selectAllDownloadIds(current, episodes.map((item) => item.id)));
+  };
+
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    setSelectedIds([]);
+    setSelectionActionsVisible(false);
+  };
+
   const saveEpisodeToLibrary = async (item: DownloadItem) => {
     try {
       if (await saveToDevice(item.localUri || item.uri)) {
@@ -435,9 +494,24 @@ export default function DownloadSeriesScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + 8, paddingHorizontal: 18, paddingBottom: 50 }} showsVerticalScrollIndicator={false}>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back to downloads" testID="series-back" style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
-          <Ionicons name="arrow-back" size={19} color={colors.foreground} />
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back to downloads" testID="series-back" style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+            <Ionicons name="arrow-back" size={19} color={colors.foreground} />
+          </Pressable>
+          {episodes.length ? (
+            <Pressable
+              onPress={() => selectionMode ? exitSelectionMode() : setSelectionMode(true)}
+              accessibilityRole="button"
+              accessibilityLabel={selectionMode ? 'Finish selecting episodes' : 'Select series downloads'}
+              testID="series-toggle-selection"
+              style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: selectionMode ? colors.primary : colors.card, borderWidth: 1, borderColor: selectionMode ? colors.primary : colors.border }}
+            >
+              <Text style={{ color: selectionMode ? colors.primaryForeground : colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>
+                {selectionMode ? 'Done' : 'Select'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15, marginTop: 19 }}>
           <View style={{ width: 82, height: 111, borderRadius: 15, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
@@ -463,6 +537,33 @@ export default function DownloadSeriesScreen() {
           <Ionicons name={pickerOpen ? 'chevron-up' : 'add-circle-outline'} size={18} color={colors.primaryForeground} />
           <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 13 }}>{pickerOpen ? 'Close episode picker' : 'Download more episodes'}</Text>
         </Pressable>
+
+        {selectionMode ? (
+          <View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text accessibilityLiveRegion="polite" style={{ flex: 1, color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>
+                {selectedItems.length} selected
+              </Text>
+              <Pressable onPress={selectAllEpisodes} accessibilityRole="button" accessibilityLabel={`Select all ${episodes.length} episodes`} testID="series-select-all" style={{ minHeight: 34, justifyContent: 'center', paddingHorizontal: 9 }}>
+                <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 10 }}>Select all</Text>
+              </Pressable>
+              <Pressable onPress={() => setSelectedIds([])} accessibilityRole="button" accessibilityLabel="Clear selected episodes" testID="series-clear-selection" style={{ minHeight: 34, justifyContent: 'center', paddingHorizontal: 9 }}>
+                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 10 }}>Clear</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              onPress={() => setSelectionActionsVisible(true)}
+              disabled={!selectedItems.length}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !selectedItems.length }}
+              accessibilityLabel={`Open actions for ${selectedItems.length} selected episodes`}
+              testID="series-open-selection-actions"
+              style={{ minHeight: 43, marginTop: 7, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, opacity: selectedItems.length ? 1 : 0.45 }}
+            >
+              <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>Actions</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {pickerOpen ? (
           <View style={{ marginTop: 15 }}>
@@ -548,9 +649,23 @@ export default function DownloadSeriesScreen() {
                   {seasonEpisodes.map((item) => {
                     const identity = getEpisodeIdentity(item);
                     const variantLabels = item.state === 'complete' ? getDownloadVariantLabels(item) : [];
+                    const isSelected = selectedIdsSet.has(item.id);
                     return (
                       <View key={item.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 11, borderRadius: 17, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
-                        <Pressable onPress={() => play(item)} accessibilityRole="button" accessibilityLabel={`Play ${identity?.episodeTitle || item.title} offline`} testID={`series-play-${item.id}`} style={{ width: 65, height: 76, borderRadius: 11, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
+                        {selectionMode ? (
+                          <Pressable
+                            onPress={() => toggleSelectedItems([item.id])}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: isSelected }}
+                            accessibilityLabel={`${isSelected ? 'Deselect' : 'Select'} ${identity?.episodeTitle || item.title}`}
+                            testID={`series-select-${item.id}`}
+                            hitSlop={8}
+                            style={{ width: 28, height: 42, alignItems: 'center', justifyContent: 'center' }}
+                          >
+                            <Ionicons name={isSelected ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={isSelected ? colors.primary : colors.mutedForeground} />
+                          </Pressable>
+                        ) : null}
+                        <Pressable onPress={() => selectionMode ? toggleSelectedItems([item.id]) : play(item)} accessibilityRole={selectionMode ? 'checkbox' : 'button'} accessibilityState={selectionMode ? { checked: isSelected } : undefined} accessibilityLabel={selectionMode ? `${isSelected ? 'Deselect' : 'Select'} ${identity?.episodeTitle || item.title}` : `Play ${identity?.episodeTitle || item.title} offline`} testID={`series-play-${item.id}`} style={{ width: 65, height: 76, borderRadius: 11, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
                           {item.posterUrl || posterUrl
                             ? <Image source={{ uri: item.posterUrl || posterUrl! }} contentFit="cover" cachePolicy="disk" style={{ width: '100%', height: '100%' }} />
                             : <Ionicons name="film-outline" size={22} color={colors.primary} />}
@@ -580,26 +695,28 @@ export default function DownloadSeriesScreen() {
                             </Text>
                           </View>
                         </View>
-                        {item.state === 'downloading' ? (
+                        {!selectionMode && item.state === 'downloading' ? (
                           <Pressable onPress={() => void pause(item.id)} accessibilityRole="button" accessibilityLabel={`Pause ${identity?.episodeTitle || item.title}`} testID={`series-pause-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="pause-circle" size={25} color={colors.foreground} />
                           </Pressable>
-                        ) : (item.state === 'paused' && !item.resumeUnsupported) || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported) ? (
+                        ) : !selectionMode && ((item.state === 'paused' && !item.resumeUnsupported) || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported)) ? (
                           <Pressable onPress={() => void resume(item.id)} accessibilityRole="button" accessibilityLabel={`Resume ${identity?.episodeTitle || item.title}`} testID={`series-resume-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="play-circle" size={25} color={colors.primary} />
                           </Pressable>
-                        ) : item.state === 'error' || item.state === 'cancelled' || (item.state === 'paused' && item.resumeUnsupported) ? (
+                        ) : !selectionMode && (item.state === 'error' || item.state === 'cancelled' || (item.state === 'paused' && item.resumeUnsupported)) ? (
                           <Pressable onPress={() => void retry(item.id)} accessibilityRole="button" accessibilityLabel={`${item.resumeUnsupported || item.bytes > 0 ? 'Restart' : 'Retry'} ${identity?.episodeTitle || item.title}`} testID={`series-retry-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="refresh-circle" size={25} color={colors.primary} />
                           </Pressable>
-                        ) : (
+                        ) : !selectionMode ? (
                           <Pressable onPress={() => play(item)} accessibilityRole="button" accessibilityLabel={`Play episode ${identity?.episode || ''}`} testID={`series-play-action-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="play-circle" size={25} color={colors.primary} />
                           </Pressable>
-                        )}
-                        <Pressable onPress={() => openEpisodeActions(item)} accessibilityRole="button" accessibilityLabel={`More actions for ${identity?.episodeTitle || item.title}`} testID={`series-actions-${item.id}`} style={{ width: 30, height: 38, alignItems: 'center', justifyContent: 'center' }}>
-                          <Ionicons name="ellipsis-vertical" size={17} color={colors.mutedForeground} />
-                        </Pressable>
+                        ) : null}
+                        {!selectionMode ? (
+                          <Pressable onPress={() => openEpisodeActions(item)} accessibilityRole="button" accessibilityLabel={`More actions for ${identity?.episodeTitle || item.title}`} testID={`series-actions-${item.id}`} style={{ width: 30, height: 38, alignItems: 'center', justifyContent: 'center' }}>
+                            <Ionicons name="ellipsis-vertical" size={17} color={colors.mutedForeground} />
+                          </Pressable>
+                        ) : null}
                       </View>
                     );
                   })}
@@ -617,6 +734,13 @@ export default function DownloadSeriesScreen() {
         onCancel={(item) => void cancel(item.id)}
         onShare={(item) => void shareEpisode(item)}
         onSave={(item) => void saveEpisodeToLibrary(item)}
+      />
+      <DownloadSelectionSheet
+        items={selectedItems}
+        visible={selectionActionsVisible}
+        onClose={() => setSelectionActionsVisible(false)}
+        onDelete={() => void deleteSelectedFiles()}
+        onShare={() => void shareSelectedFiles()}
       />
       <DownloadStartedSheet
         summary={downloadStarted}

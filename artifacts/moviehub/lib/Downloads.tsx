@@ -73,6 +73,7 @@ type Ctx = {
   cancel:(id:string)=>Promise<void>;
   retry:(id:string)=>Promise<void>;
   remove:(id:string)=>Promise<void>;
+  removeMany:(ids:readonly string[])=>Promise<void>;
   removeAll:()=>void;
 };
 const Context=createContext<Ctx|null>(null), KEY='moviehub-downloads-v1';
@@ -522,6 +523,13 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
      if(item&&(!nativeHandled||Platform.OS!=='android'))try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
      await commitItems(itemsRef.current.filter(candidate=>candidate.id!==id));
    },[clearProgressNotification,commitItems]);
+  const removeMany=useCallback(async(ids:readonly string[])=>{
+    const failures:string[]=[];
+    for(const id of [...new Set(ids)]){
+      try{await remove(id);}catch{failures.push(id);}
+    }
+    if(failures.length)throw new Error(`Could not remove ${failures.length} selected downloads.`);
+  },[remove]);
   const removeAll=useCallback(()=>Alert.alert('Delete all downloads?','This permanently removes every downloaded video from this app.',[{text:'Cancel',style:'cancel'},{text:'Delete all',style:'destructive',onPress:()=>{void Promise.all(items.map(i=>remove(i.id)));}}]),[items,remove]);
     const cancel=useCallback(async(id:string)=>{
       const item=itemsRef.current.find(candidate=>candidate.id===id);
@@ -549,7 +557,7 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       await replace(id,()=>restarted);
       void runTransfer(restarted,undefined,'start');
      },[canDownloadNow,clearProgressNotification,replace,runTransfer]);
-    const value=useMemo(()=>({items,canStart:canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeAll}),[items,canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeAll]);
+    const value=useMemo(()=>({items,canStart:canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeMany,removeAll}),[items,canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeMany,removeAll]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 export const useDownloads=()=>{const c=useContext(Context);if(!c)throw new Error('DownloadsProvider missing');return c;};

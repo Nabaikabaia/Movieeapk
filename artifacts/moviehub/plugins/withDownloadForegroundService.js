@@ -17,6 +17,7 @@ const nativeFiles = [
   'DownloadForegroundService.kt',
   'DailyRecommendationNotificationModule.kt',
   'DailyRecommendationNotificationReceiver.kt',
+  'MoviehubDownloadShareModule.kt',
 ];
 
 function withDownloadForegroundService(config) {
@@ -74,6 +75,23 @@ function withDownloadForegroundService(config) {
         }],
       });
     }
+    application.provider = application.provider || [];
+    if (!application.provider.some((provider) => provider.$?.['android:authorities'] === '${applicationId}.moviehub.downloadshare')) {
+      application.provider.push({
+        $: {
+          'android:name': 'androidx.core.content.FileProvider',
+          'android:authorities': '${applicationId}.moviehub.downloadshare',
+          'android:exported': 'false',
+          'android:grantUriPermissions': 'true',
+        },
+        'meta-data': [{
+          $: {
+            'android:name': 'android.support.FILE_PROVIDER_PATHS',
+            'android:resource': '@xml/moviehub_download_share_paths',
+          },
+        }],
+      });
+    }
     return mod;
   });
 
@@ -91,6 +109,13 @@ function withDownloadForegroundService(config) {
           `${marker}\n          add(DailyRecommendationNotificationPackage())`,
         );
       }
+      if (!mod.modResults.contents.includes('add(MoviehubDownloadSharePackage())')) {
+        if (!mod.modResults.contents.includes(marker)) throw new Error('Could not register Moviehub download sharing in MainApplication.');
+        mod.modResults.contents = mod.modResults.contents.replace(
+          marker,
+          `${marker}\n          add(MoviehubDownloadSharePackage())`,
+        );
+      }
     return mod;
   });
 
@@ -106,6 +131,11 @@ function withDownloadForegroundService(config) {
         if (!fs.existsSync(source)) throw new Error(`Missing Moviehub background download source: ${file}`);
         fs.copyFileSync(source, path.join(destinationRoot, file));
       }
+      const sourcePaths = path.join(projectRoot, 'modules', 'download-foreground', 'android', 'src', 'main', 'res', 'xml', 'moviehub_download_share_paths.xml');
+      const destinationPaths = path.join(projectRoot, 'android', 'app', 'src', 'main', 'res', 'xml', 'moviehub_download_share_paths.xml');
+      if (!fs.existsSync(sourcePaths)) throw new Error('Missing Moviehub download sharing paths resource.');
+      fs.mkdirSync(path.dirname(destinationPaths), { recursive: true });
+      fs.copyFileSync(sourcePaths, destinationPaths);
       return mod;
     },
   ]);
