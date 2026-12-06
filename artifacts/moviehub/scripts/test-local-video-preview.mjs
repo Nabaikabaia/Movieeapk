@@ -111,8 +111,17 @@ try {
   const players = [];
   let activeExtractions = 0;
   let maxActiveExtractions = 0;
+  let activePlayers = 0;
+  let maxActivePlayers = 0;
   const concurrentExtract = createThumbnailExtractor((uri) => {
+    activePlayers++;
+    maxActivePlayers = Math.max(maxActivePlayers, activePlayers);
     const player = mockPlayer();
+    const releasePlayer = player.release;
+    player.release = () => {
+      releasePlayer();
+      activePlayers--;
+    };
     player.generateThumbnailsAsync = () => {
       started.push(uri);
       activeExtractions++;
@@ -133,19 +142,24 @@ try {
   const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
   await nextTurn();
   assert.deepEqual(started, concurrentUris.slice(0, 2), 'only two thumbnail players should start before a slot is released');
+  assert.equal(players.length, 2, 'queued requests should not create additional native players');
   gates.get(concurrentUris[0])(new Error('first extraction failed'));
   await nextTurn();
   await nextTurn();
   assert.deepEqual(started, concurrentUris.slice(0, 3), 'a queued preview should start when an active extraction fails');
+  assert.equal(players.length, 3, 'a queued player should be created after a failed extraction releases its slot');
   gates.get(concurrentUris[1])();
   await nextTurn();
   await nextTurn();
   assert.deepEqual(started, concurrentUris, 'remaining queued previews should continue in order');
+  assert.equal(players.length, 4, 'the next queued player should be created after a successful extraction releases its slot');
   gates.get(concurrentUris[2])();
   gates.get(concurrentUris[3])();
   const concurrentValues = await Promise.all(concurrentResults);
   assert.equal(maxActiveExtractions, 2, 'the native-player limit should never be exceeded');
   assert.equal(activeExtractions, 0, 'all extraction slots should be released');
+  assert.equal(maxActivePlayers, 2, 'no more than two native players should be alive at once');
+  assert.equal(activePlayers, 0, 'all native players should be released');
   assert.equal(concurrentValues[0], null, 'a failed queued preview should use the fallback state');
   assert.ok(concurrentValues.slice(1).every(Boolean), 'queued previews should complete after another job fails');
   assert.ok(players.every((player) => player.calls.some(([name]) => name === 'release')), 'every queued player should be released');
