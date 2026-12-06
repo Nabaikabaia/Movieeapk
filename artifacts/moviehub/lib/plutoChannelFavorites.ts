@@ -9,6 +9,11 @@ export function getPlutoChannelKey(channel: any): string {
   return String(channel?.id || channel?._id || channel?.slug || channel?.name || channel?.title || '').trim();
 }
 
+export function getPlutoPlaybackId(channel: any): string {
+  const id = String(channel?.id || channel?._id || channel?.channelId || channel?.channel_id || '').trim();
+  return ['undefined', 'null'].includes(id.toLowerCase()) ? '' : id;
+}
+
 export function parsePlutoFavoriteIds(value: string | null): string[] {
   if (!value) return [];
   try {

@@ -624,13 +624,6 @@ export default function Player() {
     ? `${activeVideoTrack.size.width} × ${activeVideoTrack.size.height}`
     : 'Not reported by this stream';
   const videoFormat = activeVideoTrack?.mimeType || 'Not reported by this stream';
-  const streamHost = (() => {
-    try {
-      return new URL(url).hostname;
-    } catch {
-      return isLocal ? 'This device' : 'Not reported';
-    }
-  })();
   const partialStatus = isPartialDownload
     ? activeDownload?.state === 'complete'
       ? `OFFLINE COPY READY · ${formatBytes(activeDownload.bytes || activeDownload.total)}`
@@ -756,7 +749,7 @@ export default function Player() {
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Unsupported protocol');
       setSubtitleUrlError('');
       player.subtitleTrack = null;
-      setSubtitleSelection(selectUrlSubtitles(value, parsed.hostname));
+      setSubtitleSelection(selectUrlSubtitles(value, 'Online subtitles'));
       setSubtitleUrlModalOpen(false);
       setSettingsOpen(false);
       revealControls();
@@ -1238,7 +1231,7 @@ export default function Player() {
                 <View style={styles.infoRow}><Text style={styles.infoLabel}>Status</Text><Text style={styles.infoValue}>{playerStatus === 'readyToPlay' ? 'Ready' : playerStatus}</Text></View>
                 <View style={styles.infoRow}><Text style={styles.infoLabel}>Resolution</Text><Text numberOfLines={1} style={styles.infoValue}>{videoDimensions}</Text></View>
                 <View style={styles.infoRow}><Text style={styles.infoLabel}>Format</Text><Text numberOfLines={1} style={styles.infoValue}>{videoFormat}</Text></View>
-                <View style={styles.infoRow}><Text style={styles.infoLabel}>Stream</Text><Text numberOfLines={1} style={styles.infoValue}>{streamHost}</Text></View>
+                <View style={styles.infoRow}><Text style={styles.infoLabel}>Stream</Text><Text numberOfLines={1} style={styles.infoValue}>{isLocal ? 'This device' : 'Verified source'}</Text></View>
                 <View style={styles.infoRow}><Text style={styles.infoLabel}>Duration</Text><Text style={styles.infoValue}>{isLive ? 'Live stream' : formatTime(duration)}</Text></View>
 
                 <Text style={styles.settingSection}>PICTURE-IN-PICTURE</Text>

@@ -12,6 +12,7 @@ import { useColors } from '@/hooks/useColors';
 import { getPluto } from '@/lib/providers';
 import {
   getPlutoChannelKey,
+  getPlutoPlaybackId,
   loadPlutoFavoriteIds,
   savePlutoFavoriteIds,
   togglePlutoFavoriteIds,
@@ -89,7 +90,7 @@ export default function PlutoTV() {
   }, [channels, filter, favoriteIds, showFavorites]);
 
   const openChannel = (channel: any) => {
-    const id = String(channel.id || channel._id || channel.slug || channel.name || channel.title || '');
+    const id = getPlutoPlaybackId(channel);
     if (!id) return;
     router.push({
       pathname: '/player',
@@ -146,6 +147,14 @@ export default function PlutoTV() {
 
       {query.isLoading && <Loading label="Finding Pluto channels…" />}
       {query.isError && <Problem message={query.error.message} retry={() => void query.refetch()} />}
+      {!query.isLoading && !query.isError && channels.length > 0 && !channels.some(getPlutoPlaybackId) ? (
+        <View accessibilityRole="alert" style={{ marginHorizontal: 20, marginTop: 12, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card }}>
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>Streams unavailable</Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12, lineHeight: 18, marginTop: 4 }}>
+            Channels loaded, but this feed did not include playable stream IDs. Playback will work when the channel source is corrected.
+          </Text>
+        </View>
+      ) : null}
 
       {!query.isLoading && !query.isError && !visible.length ? (
         <Empty
@@ -159,6 +168,7 @@ export default function PlutoTV() {
         {visible.map((channel, index) => {
           const logo = channel.thumbnail || channel.logo || channel.image;
           const channelId = getPlutoChannelKey(channel);
+          const playbackId = getPlutoPlaybackId(channel);
           const channelName = channel.name || channel.title || channel.slug || 'live channel';
           const isFavorite = !!channelId && favoriteIds.includes(channelId);
           return (
@@ -166,10 +176,12 @@ export default function PlutoTV() {
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 8, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
                 <Pressable
                   onPress={() => openChannel(channel)}
+                  disabled={!playbackId}
                   accessibilityRole="button"
-                  accessibilityLabel={`Play ${channelName}`}
+                  accessibilityState={{ disabled: !playbackId }}
+                  accessibilityLabel={playbackId ? `Play ${channelName}` : `Stream unavailable for ${channelName}`}
                   testID={`pluto-channel-${channelId || index}`}
-                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 4 }}
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 4, opacity: playbackId ? 1 : 0.68 }}
                 >
                   {logo ? (
                     <Image source={{ uri: logo }} contentFit="contain" cachePolicy="disk" transition={180} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: colors.background }} />
@@ -183,10 +195,10 @@ export default function PlutoTV() {
                       {channel.name || channel.title || channel.slug || 'Live channel'}
                     </Text>
                     <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 4 }}>
-                      {channel.category || channel.genre || 'Live TV'}
+                      {playbackId ? (channel.category || channel.genre || 'Live TV') : 'Stream unavailable'}
                     </Text>
                   </View>
-                  <Ionicons name="play-circle" size={26} color={colors.primary} />
+                  <Ionicons name={playbackId ? 'play-circle' : 'alert-circle-outline'} size={26} color={playbackId ? colors.primary : colors.mutedForeground} />
                 </Pressable>
                 <Pressable
                   onPress={() => toggleFavorite(channel)}

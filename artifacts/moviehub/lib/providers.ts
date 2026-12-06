@@ -1,7 +1,7 @@
 import {
   MOVIEBOX_STREAM_SOURCE_ENDPOINTS,
   MOVIEBOX_SUBTITLES_API,
-  PLUTO_API,
+  PLUTO_API_BASES,
   SUPABASE_PUBLISHABLE_KEY,
   SUPABASE_URL,
 } from './config';
@@ -12,7 +12,7 @@ export const CONTENT_PROVIDERS = [
   { name: 'Nabees movie catalogue', host: 'rapid-function', feature: 'Discover, categories, search, details, recommendations, trailers' },
   { name: 'MovieBox sources', host: 'ordered source servers', feature: 'Movie and series source lookups with automatic fallback' },
   { name: 'Nabees search suggestions', host: 'mumubmrvkqcgzidqubcc.supabase.co', feature: 'Search suggestions' },
-  { name: 'Pluto TV', host: 'api.nabeestech.com/pluto', feature: 'Live channels and verified channel streams' },
+  { name: 'Pluto TV', host: 'ordered Pluto servers', feature: 'Live channels and verified channel streams' },
   { name: 'Nabees Sport4', host: 'ordered sports source servers', feature: 'Live fixtures, leagues, match details, highlights, and direct media streams' },
   { name: 'Staff filmography', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'Related filmography' },
   { name: 'Subtitles', host: 'caption service', feature: 'Caption lookup for supported streams' },
@@ -315,60 +315,70 @@ export async function getSubtitles(movie: Movie, stream: Stream, season = 0, epi
   }
 }
 export async function getPluto() {
-  try {
-    const d = await safe(`${PLUTO_API}/channels`);
-    const channels = Array.isArray(d.channels)
-      ? d.channels
-      : Array.isArray(d.data?.channels)
-        ? d.data.channels
-        : Array.isArray(d.data)
-          ? d.data
-          : [];
-    const flagged = (value: unknown) => value === true || value === 1 || value === '1' || value === 'true';
-    const closed = (channel: any) =>
-      [channel.closed, channel.isClosed, channel.is_closed, channel.disabled, channel.unavailable]
-        .some(flagged) ||
-      ['closed', 'offline', 'unavailable', 'disabled', 'inactive'].includes(
-        String(channel.status || channel.state || '').trim().toLowerCase(),
-      );
-    const adult = (channel: any) => {
-      const categories = [channel.category, channel.categories, channel.genre, channel.genres]
-        .flatMap((value) => Array.isArray(value) ? value : [value])
-        .filter(Boolean);
-      return [
-        channel.is_nsfw,
-        channel.nsfw,
-        channel.isNsfw,
-        channel.adult,
-        channel.isAdult,
-        channel.is_adult,
-        channel.isPornographic,
-        channel.isExplicit,
-      ].some(flagged) ||
-        isAdultContent({
-          ...channel,
-          title: channel.title || channel.name,
-          genre: categories,
-          tags: [channel.tags, channel.contentRating, channel.ageRating].flatMap((value) =>
-            Array.isArray(value) ? value : [value],
-          ),
-        });
-    };
-    return channels.filter((channel: any) =>
-      !!channel && typeof channel === 'object' && !closed(channel) && !adult(channel),
+  const flagged = (value: unknown) => value === true || value === 1 || value === '1' || value === 'true';
+  const closed = (channel: any) =>
+    [channel.closed, channel.isClosed, channel.is_closed, channel.disabled, channel.unavailable]
+      .some(flagged) ||
+    ['closed', 'offline', 'unavailable', 'disabled', 'inactive'].includes(
+      String(channel.status || channel.state || '').trim().toLowerCase(),
     );
-  } catch {
-    throw new Error('Pluto TV channels could not be loaded. Check your connection and try again.');
+  const adult = (channel: any) => {
+    const categories = [channel.category, channel.categories, channel.genre, channel.genres]
+      .flatMap((value) => Array.isArray(value) ? value : [value])
+      .filter(Boolean);
+    const adultRating = /(?:^|[^\w])(?:18\+|\+18)(?:$|[^\w])/i.test(
+      [...categories, channel.name, channel.title, channel.contentRating, channel.ageRating]
+        .filter(Boolean)
+        .join(' '),
+    );
+    return [
+      channel.is_nsfw,
+      channel.nsfw,
+      channel.isNsfw,
+      channel.adult,
+      channel.isAdult,
+      channel.is_adult,
+      channel.isPornographic,
+      channel.isExplicit,
+    ].some(flagged) || adultRating ||
+      isAdultContent({
+        ...channel,
+        title: channel.title || channel.name,
+        genre: categories,
+        tags: [channel.tags, channel.contentRating, channel.ageRating].flatMap((value) =>
+          Array.isArray(value) ? value : [value],
+        ),
+      });
+  };
+
+  for (const endpoint of PLUTO_API_BASES) {
+    try {
+      const d = await safe(`${endpoint}/channels`);
+      const channels = Array.isArray(d.channels)
+        ? d.channels
+        : Array.isArray(d.data?.channels)
+          ? d.data.channels
+          : Array.isArray(d.data)
+            ? d.data
+            : [];
+      if (!channels.length) continue;
+      return channels.filter((channel: any) =>
+        !!channel && typeof channel === 'object' && !closed(channel) && !adult(channel),
+      );
+    } catch {
+      // Try the next configured Pluto server without exposing provider details in the app.
+    }
   }
+  throw new Error('Pluto TV channels could not be loaded. Check your connection and try again.');
 }
 export async function verifyPluto(id: string) {
-  try {
-    const d = await safe(`${PLUTO_API}/verify?id=${encodeURIComponent(id)}`);
-    if (!d.ok || typeof d.m3u8 !== 'string' || !/^https?:\/\//i.test(d.m3u8)) {
-      throw new Error('This live channel is temporarily offline. Try again or choose another channel.');
+  for (const endpoint of PLUTO_API_BASES) {
+    try {
+      const d = await safe(`${endpoint}/verify?id=${encodeURIComponent(id)}`);
+      if (d.ok && typeof d.m3u8 === 'string' && /^https?:\/\//i.test(d.m3u8)) return d.m3u8 as string;
+    } catch {
+      // Try the next configured Pluto server without exposing provider details in the app.
     }
-    return d.m3u8 as string;
-  } catch {
-    throw new Error('This live channel is temporarily offline. Check your connection or try another channel.');
   }
+  throw new Error('This live channel is temporarily offline. Check your connection or try another channel.');
 }

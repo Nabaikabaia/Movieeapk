@@ -14,7 +14,7 @@ const Module = require('node:module');
 const config = {
   MOVIEBOX_STREAM_SOURCE_ENDPOINTS: [],
   MOVIEBOX_SUBTITLES_API: '',
-  PLUTO_API: 'https://pluto.example.test',
+  PLUTO_API_BASES: ['https://pluto-primary.example.test', 'https://pluto-fallback.example.test'],
   SUPABASE_PUBLISHABLE_KEY: '',
   SUPABASE_URL: '',
 };
@@ -48,6 +48,7 @@ favoritesModule.paths = Module._nodeModulePaths(projectDir);
 favoritesModule._compile(favoritesCompiled, favoritesFilename);
 const {
   getPlutoChannelKey,
+  getPlutoPlaybackId,
   loadPlutoFavoriteIds,
   parsePlutoFavoriteIds,
   PLUTO_CHANNEL_FAVORITES_KEY,
@@ -71,6 +72,7 @@ try {
           { id: 'closed', name: 'Closed', status: 'closed' },
           { id: 'nsfw-flag', name: 'Adult', is_nsfw: true },
           { id: 'adult-genre', name: 'Late Night', genres: ['Drama', 'Erotic'] },
+          { id: 'adult-rating', name: 'After Dark (+18)', category: '18+' },
           { id: 'inactive', name: 'Inactive', disabled: 'true' },
         ],
       },
@@ -78,11 +80,35 @@ try {
     assert.deepEqual((await getPluto()).map(({ id }) => id), ['clean'],
       'nested channel results should omit closed, unavailable, and adult entries');
 
+    const fallbackCalls = [];
+    globalThis.fetch = async (url) => {
+      fallbackCalls.push(String(url));
+      return String(url).includes('pluto-primary.example.test')
+        ? response({}, 502)
+        : response({ channels: [{ id: 'fallback-live', name: 'Fallback channel', category: 'News' }] });
+    };
+    assert.deepEqual((await getPluto()).map(({ id }) => id), ['fallback-live'],
+      'the second Pluto server should supply channels when the primary is unavailable');
+    assert.match(fallbackCalls[0], /pluto-primary\.example\.test\/channels$/);
+    assert.match(fallbackCalls[1], /pluto-fallback\.example\.test\/channels$/);
+
     globalThis.fetch = async (url) => {
       assert.match(String(url), /verify\?id=channel%20one$/);
       return response({ ok: true, m3u8: 'https://stream.example.test/live.m3u8' });
     };
     assert.equal(await verifyPluto('channel one'), 'https://stream.example.test/live.m3u8');
+
+    const verifyFallbackCalls = [];
+    globalThis.fetch = async (url) => {
+      verifyFallbackCalls.push(String(url));
+      return String(url).includes('pluto-primary.example.test')
+        ? response({}, 502)
+        : response({ ok: true, m3u8: 'https://stream.example.test/fallback.m3u8' });
+    };
+    assert.equal(await verifyPluto('provider-id'), 'https://stream.example.test/fallback.m3u8',
+      'a live channel should retry verification against the fallback server');
+    assert.match(verifyFallbackCalls[0], /pluto-primary\.example\.test\/verify\?id=provider-id$/);
+    assert.match(verifyFallbackCalls[1], /pluto-fallback\.example\.test\/verify\?id=provider-id$/);
 
     globalThis.fetch = async () => response({ ok: false, m3u8: '' });
     await assert.rejects(verifyPluto('offline'), /temporarily offline/i);
@@ -96,6 +122,12 @@ try {
 
   assert.equal(getPlutoChannelKey({ id: 42, slug: 'news' }), '42', 'channel ids should remain stable when the API uses numeric ids');
   assert.equal(getPlutoChannelKey({ name: 'World News' }), 'World News', 'channel names should be the last stable-key fallback');
+  assert.equal(getPlutoPlaybackId({ id: 'provider-id', slug: 'news' }), 'provider-id',
+    'playback must use the stream API id');
+  assert.equal(getPlutoPlaybackId({ slug: 'news', name: 'World News' }), '',
+    'a channel without a stream API id should not be routed using its display slug');
+  assert.equal(getPlutoPlaybackId({ id: 'undefined', slug: 'news' }), '',
+    'placeholder ids should never be sent to the stream API');
   assert.equal(PLUTO_CHANNEL_FAVORITES_KEY, 'moviehub-pluto-channel-favorites-v1');
   assert.deepEqual(parsePlutoFavoriteIds(JSON.stringify(['news', 'sports', 'news', 7])), ['news', 'sports'],
     'saved ids should reload as unique string keys');
@@ -134,12 +166,20 @@ try {
     'retrying a failed live stream should request a fresh feed');
   assert.match(player, /This live channel could not be played/,
     'failed playback should show a readable message instead of stream details');
+  assert.doesNotMatch(player, /\{streamHost\}/,
+    'the player UI should not reveal a provider hostname');
   assert.match(plutoScreen, /loadPlutoFavoriteIds\(AsyncStorage\)/,
     'saved channels should load from persistent local storage');
   assert.match(plutoScreen, /savePlutoFavoriteIds\(AsyncStorage, next\)/,
     'saving and removing channels should persist locally');
   assert.match(plutoScreen, /favoriteIds\.includes\(getPlutoChannelKey\(channel\)\)/,
     'the saved-only filter should use stable API channel ids');
+  assert.match(plutoScreen, /getPlutoPlaybackId\(channel\)/,
+    'playback should require an id supplied by the channel service');
+  assert.match(plutoScreen, /Stream unavailable/,
+    'channels without a valid stream id should not look playable');
+  assert.match(plutoScreen, /did not include playable stream IDs/,
+    'the channel list should explain when the provider omits all playable ids');
   assert.match(plutoScreen, /accessibilityLabel=\{`\$\{isFavorite \? 'Remove' : 'Save'\}/,
     'favorite controls should explain their current action to assistive technology');
 

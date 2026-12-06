@@ -32,4 +32,8 @@ export const SPORTS_API_BASES = [
   'https://movieapi1.nabeestech.com/sport4',
   'https://movieapi2.nabeestech.com/sport4',
 ] as const;
-export const PLUTO_API = 'https://api.nabeestech.com/pluto';
+// Pluto uses the same ordered primary and fallback servers.
+export const PLUTO_API_BASES = [
+  'https://movieapi1.nabeestech.com/pluto',
+  'https://movieapi2.nabeestech.com/pluto',
+] as const;
