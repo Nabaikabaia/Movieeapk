@@ -148,6 +148,9 @@ try {
   assert.match(playerSource, /setPreferredSubtitleLanguage\(language\)/, 'subtitle language preference should persist for future downloads');
   assert.match(playerSource, /selectLocalSubtitles\(result\.content, result\.file\.language\)/, 'a downloaded subtitle should apply to the current playback without replacing the video');
   assert.match(playerSource, /getSavedSubtitleFiles\(subtitleMediaKey\)/, 'saved tracks should be loaded for the current movie or episode');
+  assert.match(playerSource, /findPreferredSubtitle\(files,\s*preferences\.preferredSubtitleLanguage\)/, 'the saved preferred-language subtitle should be located during playback startup');
+  assert.match(playerSource, /current\.source === 'off' \? selectLocalSubtitles\(content, preferred\.language\) : current/, 'saved preferred-language captions should auto-appear without overriding a manual choice');
+  assert.match(playerSource, /setSubtitleSelection\(selectLocalSubtitles\(savedSubtitle\.content,\s*savedSubtitle\.file\.language\)\)/, 'a subtitle saved from the player should immediately render in the player');
 
   const savedSubtitleSource = readFileSync(path.join(projectDir, 'lib', 'savedSubtitles.ts'), 'utf8');
   assert.match(savedSubtitleSource, /MAX_SUBTITLE_BYTES\s*=\s*5\s*\*\s*1024\s*\*\s*1024/);

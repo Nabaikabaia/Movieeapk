@@ -10,8 +10,28 @@ export function getPlutoChannelKey(channel: any): string {
 }
 
 export function getPlutoPlaybackId(channel: any): string {
-  const id = String(channel?.id || channel?._id || channel?.channelId || channel?.channel_id || '').trim();
-  return ['undefined', 'null'].includes(id.toLowerCase()) ? '' : id;
+  const candidates = [
+    channel?.id,
+    channel?._id,
+    channel?.channelId,
+    channel?.channel_id,
+    channel?.streamId,
+    channel?.stream_id,
+  ];
+  for (const candidate of candidates) {
+    const id = String(candidate || '').trim();
+    if (id && !['undefined', 'null', '0'].includes(id.toLowerCase())) return id;
+  }
+  for (const value of [channel?.streamUrl, channel?.stream_url, channel?.playUrl, channel?.play_url]) {
+    if (typeof value !== 'string') continue;
+    try {
+      const id = new URL(value).searchParams.get('id')?.trim() || '';
+      if (id && !['undefined', 'null', '0'].includes(id.toLowerCase())) return id;
+    } catch {
+      // Ignore malformed provider links instead of routing to a guessed channel id.
+    }
+  }
+  return '';
 }
 
 export function parsePlutoFavoriteIds(value: string | null): string[] {

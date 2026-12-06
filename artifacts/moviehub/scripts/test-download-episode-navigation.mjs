@@ -212,15 +212,22 @@ try {
   }], 'the confirmation action must open the Downloading tab');
 
   const movieSource = readFileSync(path.join(projectDir, 'app', 'movie.tsx'), 'utf8');
-  assert.equal(
-    (movieSource.match(/createViewDownloadsAction\(\(route\) => router\.push\(route as never\)\)/g) || []).length,
-    2,
-    'both single-title and episode download confirmations must use the tested Downloads action',
-  );
+  const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
+  const playerSource = readFileSync(path.join(projectDir, 'app', 'player.tsx'), 'utf8');
+  const confirmationSource = readFileSync(path.join(projectDir, 'components', 'DownloadStartedSheet.tsx'), 'utf8');
+  assert.match(movieSource, /<DownloadStartedSheet/,
+    'movie and episode downloads should use the branded confirmation sheet');
+  assert.match(seriesSource, /<DownloadStartedSheet/,
+    'series downloads should use the same branded confirmation sheet');
+  assert.match(playerSource, /<DownloadStartedSheet/,
+    'downloads started from the player should use the branded confirmation sheet');
+  assert.match(confirmationSource, /download-success-view-downloads/);
+  assert.match(confirmationSource, /download-success-keep-browsing/);
+  assert.doesNotMatch(movieSource, /Alert\.alert\(\s*['"]Download/i,
+    'successful downloads should not use the native alert dialog');
   const downloadsSource = readFileSync(path.join(projectDir, 'components', 'DownloadsScreen.tsx'), 'utf8');
   assert.match(downloadsSource, /groupEpisodesBySeries\(visibleItems\)/, 'Downloads must use the tested series grouping');
   assert.match(downloadsSource, /detailPath\s*=\s*group\.items\.find/, 'series navigation must carry provider detail identity');
-  const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
   assert.match(seriesSource, /episodeBelongsToSeries\(item, seriesKey, seriesTitle\)/, 'series details must use the tested series matching rule');
   assert.match(seriesSource, /sortEpisodesNumerically\(items\.filter/, 'series details must use the tested numeric ordering');
   assert.match(seriesSource, /testID="series-download-more"/, 'series folders must expose a Download more action');

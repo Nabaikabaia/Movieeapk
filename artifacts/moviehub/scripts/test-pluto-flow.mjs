@@ -35,7 +35,7 @@ loaded.require = (request) => {
   return originalRequire(request);
 };
 loaded._compile(compiled, filename);
-const { getPluto, getPlutoGuide, verifyPluto } = loaded.exports;
+const { getPluto, getPlutoCategories, getPlutoCategory, getPlutoGuide, verifyPluto } = loaded.exports;
 
 const favoritesPath = path.join(projectDir, 'lib', 'plutoChannelFavorites.ts');
 const favoritesCompiled = ts.transpileModule(readFileSync(favoritesPath, 'utf8'), {
@@ -153,6 +153,31 @@ try {
     globalThis.fetch = async () => response({ ok: false, m3u8: '' });
     await assert.rejects(verifyPluto('offline'), /temporarily offline/i);
 
+    const categoryCalls = [];
+    globalThis.fetch = async (url) => {
+      categoryCalls.push(String(url));
+      if (String(url).endsWith('/categories')) {
+        return response({ categories: [
+          { id: 'sports', name: 'Sports', channelCount: 2 },
+          { id: 'movies', name: 'Movies', channelCount: 4 },
+        ] });
+      }
+      return String(url).includes('pluto-primary.example.test')
+        ? response({}, 502)
+        : response({ category: 'Sports', total: 1, channels: [{ id: 'sports-1', name: 'Live Game', category: 'Sports' }] });
+    };
+    assert.deepEqual((await getPlutoCategories()).map(({ name }) => name), ['Movies', 'Sports'],
+      'category labels should come from the live Pluto categories endpoint');
+    assert.deepEqual((await getPlutoCategory('Sports')).map(({ id }) => id), ['sports-1'],
+      'category channels should retry against the fallback server');
+    assert.match(categoryCalls[0], /pluto-primary\.example\.test\/categories$/);
+    assert.match(categoryCalls[1], /pluto-primary\.example\.test\/category\?name=Sports$/);
+    assert.match(categoryCalls[2], /pluto-fallback\.example\.test\/category\?name=Sports$/);
+
+    globalThis.fetch = async () => response({ category: 'Movies', total: 0, channels: [] });
+    assert.deepEqual(await getPlutoCategory('Movies'), [],
+      'an empty category response should remain empty rather than inventing channels');
+
     globalThis.fetch = async () => response({}, 502);
     await assert.rejects(getPluto(), /channels could not be loaded/i);
     await assert.rejects(verifyPluto('unreachable'), /temporarily offline/i);
@@ -168,6 +193,10 @@ try {
     'a channel without a stream API id should not be routed using its display slug');
   assert.equal(getPlutoPlaybackId({ id: 'undefined', slug: 'news' }), '',
     'placeholder ids should never be sent to the stream API');
+  assert.equal(getPlutoPlaybackId({ streamUrl: 'https://provider.example.test/play?id=valid-id' }), 'valid-id',
+    'a real id in the live feed playback URL should be accepted');
+  assert.equal(getPlutoPlaybackId({ streamUrl: 'https://provider.example.test/play?id=undefined', slug: 'news' }), '',
+    'placeholder ids in generated stream URLs should still be rejected');
   assert.equal(PLUTO_CHANNEL_FAVORITES_KEY, 'moviehub-pluto-channel-favorites-v1');
   assert.deepEqual(parsePlutoFavoriteIds(JSON.stringify(['news', 'sports', 'news', 7])), ['news', 'sports'],
     'saved ids should reload as unique string keys');
@@ -198,6 +227,9 @@ try {
 
   const plutoScreen = readFileSync(path.join(projectDir, 'app/(tabs)/pluto.tsx'), 'utf8');
   const player = readFileSync(path.join(projectDir, 'app/player.tsx'), 'utf8');
+  assert.match(plutoScreen, /getPlutoCategories/);
+  assert.match(plutoScreen, /getPlutoCategory/);
+  assert.match(plutoScreen, /pluto-category-/);
   assert.match(plutoScreen, /channelId: id, kind: 'pluto', live: '1'/,
     'selecting a channel should route it to the live player');
   assert.match(player, /verifyPluto\(String\(params\.channelId\)\)/,
@@ -229,7 +261,7 @@ try {
   assert.match(plutoScreen, /accessibilityLabel=\{`\$\{isFavorite \? 'Remove' : 'Save'\}/,
     'favorite controls should explain their current action to assistive technology');
 
-  console.log('Pluto checks passed: live channel filtering, player routing and retry, saved-channel persistence helpers, and saved-only filtering.');
+  console.log('Pluto checks passed: live channel filtering, dynamic categories, player routing and retry, and saved-channel persistence.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

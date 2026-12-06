@@ -13,10 +13,16 @@ export const CONTENT_PROVIDERS = [
   { name: 'MovieBox sources', host: 'ordered source servers', feature: 'Movie and series source lookups with automatic fallback' },
   { name: 'Nabees search suggestions', host: 'mumubmrvkqcgzidqubcc.supabase.co', feature: 'Search suggestions' },
   { name: 'Pluto TV', host: 'ordered Pluto servers', feature: 'Live channels and verified channel streams' },
-  { name: 'Nabees Sport4', host: 'ordered sports source servers', feature: 'Live fixtures, leagues, match details, highlights, and direct media streams' },
+  { name: 'Nabees Sport3', host: 'ordered sports source servers', feature: 'Live fixtures, match details, and direct live media streams' },
   { name: 'Staff filmography', host: 'luefcuffcojxcqdmrngi.supabase.co', feature: 'Related filmography' },
   { name: 'Subtitles', host: 'caption service', feature: 'Caption lookup for supported streams' },
 ] as const;
+
+export type PlutoCategory = {
+  id: string;
+  name: string;
+  channelCount: number;
+};
 
 export type Movie = {
   subjectId: string;
@@ -314,62 +320,115 @@ export async function getSubtitles(movie: Movie, stream: Stream, season = 0, epi
     return [];
   }
 }
-export async function getPluto() {
-  const flagged = (value: unknown) => value === true || value === 1 || value === '1' || value === 'true';
-  const closed = (channel: any) =>
-    [channel.closed, channel.isClosed, channel.is_closed, channel.disabled, channel.unavailable]
-      .some(flagged) ||
-    ['closed', 'offline', 'unavailable', 'disabled', 'inactive'].includes(
-      String(channel.status || channel.state || '').trim().toLowerCase(),
-    );
-  const adult = (channel: any) => {
-    const categories = [channel.category, channel.categories, channel.genre, channel.genres]
-      .flatMap((value) => Array.isArray(value) ? value : [value])
-      .filter(Boolean);
-    const adultRating = /(?:^|[^\w])(?:18\+|\+18)(?:$|[^\w])/i.test(
-      [...categories, channel.name, channel.title, channel.contentRating, channel.ageRating]
-        .filter(Boolean)
-        .join(' '),
-    );
-    return [
-      channel.is_nsfw,
-      channel.nsfw,
-      channel.isNsfw,
-      channel.adult,
-      channel.isAdult,
-      channel.is_adult,
-      channel.isPornographic,
-      channel.isExplicit,
-    ].some(flagged) || adultRating ||
-      isAdultContent({
-        ...channel,
-        title: channel.title || channel.name,
-        genre: categories,
-        tags: [channel.tags, channel.contentRating, channel.ageRating].flatMap((value) =>
-          Array.isArray(value) ? value : [value],
-        ),
-      });
-  };
+function isFlagged(value: unknown): boolean {
+  return value === true || value === 1 || value === '1' || value === 'true';
+}
 
+function isVisiblePlutoChannel(channel: any): boolean {
+  const closed = [
+    channel.closed,
+    channel.isClosed,
+    channel.is_closed,
+    channel.disabled,
+    channel.unavailable,
+  ].some(isFlagged) || ['closed', 'offline', 'unavailable', 'disabled', 'inactive'].includes(
+    String(channel.status || channel.state || '').trim().toLowerCase(),
+  );
+  if (closed) return false;
+
+  const categories = [channel.category, channel.categories, channel.genre, channel.genres]
+    .flatMap((value) => Array.isArray(value) ? value : [value])
+    .filter(Boolean);
+  const adultRating = /(?:^|[^\w])(?:18\+|\+18)(?:$|[^\w])/i.test(
+    [...categories, channel.name, channel.title, channel.contentRating, channel.ageRating]
+      .filter(Boolean)
+      .join(' '),
+  );
+  const adult = [
+    channel.is_nsfw,
+    channel.nsfw,
+    channel.isNsfw,
+    channel.adult,
+    channel.isAdult,
+    channel.is_adult,
+    channel.isPornographic,
+    channel.isExplicit,
+  ].some(isFlagged) || adultRating || isAdultContent({
+    ...channel,
+    title: channel.title || channel.name,
+    genre: categories,
+    tags: [channel.tags, channel.contentRating, channel.ageRating].flatMap((value) =>
+      Array.isArray(value) ? value : [value],
+    ),
+  });
+  return !adult;
+}
+
+function getPlutoChannelList(payload: any): any[] {
+  return Array.isArray(payload.channels)
+    ? payload.channels
+    : Array.isArray(payload.data?.channels)
+      ? payload.data.channels
+      : Array.isArray(payload.data)
+        ? payload.data
+        : [];
+}
+
+export async function getPluto() {
   for (const endpoint of PLUTO_API_BASES) {
     try {
       const d = await safe(`${endpoint}/channels`);
-      const channels = Array.isArray(d.channels)
-        ? d.channels
-        : Array.isArray(d.data?.channels)
-          ? d.data.channels
-          : Array.isArray(d.data)
-            ? d.data
-            : [];
+      const channels = getPlutoChannelList(d);
       if (!channels.length) continue;
       return channels.filter((channel: any) =>
-        !!channel && typeof channel === 'object' && !closed(channel) && !adult(channel),
+        !!channel && typeof channel === 'object' && isVisiblePlutoChannel(channel),
       );
     } catch {
       // Try the next configured Pluto server without exposing provider details in the app.
     }
   }
   throw new Error('Pluto TV channels could not be loaded. Check your connection and try again.');
+}
+
+export async function getPlutoCategories(): Promise<PlutoCategory[]> {
+  for (const endpoint of PLUTO_API_BASES) {
+    try {
+      const payload = await safe(`${endpoint}/categories`, undefined, 9000);
+      const categories = Array.isArray(payload.categories) ? payload.categories : [];
+      if (!categories.length) continue;
+      return categories
+        .map((category: any) => ({
+          id: String(category.id || category.name || '').trim(),
+          name: String(category.name || '').trim(),
+          channelCount: Math.max(0, Number(category.channelCount) || 0),
+        }))
+        .filter((category: PlutoCategory) => category.id && category.name)
+        .sort((left: PlutoCategory, right: PlutoCategory) => left.name.localeCompare(right.name));
+    } catch {
+      // Try the fallback server without exposing provider details in the app.
+    }
+  }
+  return [];
+}
+
+export async function getPlutoCategory(name: string): Promise<any[]> {
+  let receivedValidResponse = false;
+  for (const endpoint of PLUTO_API_BASES) {
+    try {
+      const params = new URLSearchParams({ name });
+      const payload = await safe(`${endpoint}/category?${params.toString()}`, undefined, 9000);
+      const channels = getPlutoChannelList(payload);
+      receivedValidResponse = true;
+      const visibleChannels = channels.filter((channel: any) =>
+        !!channel && typeof channel === 'object' && isVisiblePlutoChannel(channel),
+      );
+      if (visibleChannels.length) return visibleChannels;
+    } catch {
+      // Try the fallback server without exposing provider details in the app.
+    }
+  }
+  if (receivedValidResponse) return [];
+  throw new Error('Pluto TV categories are temporarily unavailable. Try again.');
 }
 export type PlutoGuideProgram = {
   title: string;

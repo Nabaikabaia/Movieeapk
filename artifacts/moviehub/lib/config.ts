@@ -27,10 +27,10 @@ export const MOVIEBOX_STREAM_HEADERS = {
   'Sec-Fetch-Mode': 'cors',
   'Sec-Fetch-Dest': 'video',
 };
-// Sport4 servers are ordered: use the first as primary and the second as fallback.
+// Sport3 servers are ordered: use the first as primary and the second as fallback.
 export const SPORTS_API_BASES = [
-  'https://movieapi1.nabeestech.com/sport4',
-  'https://movieapi2.nabeestech.com/sport4',
+  'https://movieapi1.nabeestech.com/sport3',
+  'https://movieapi2.nabeestech.com/sport3',
 ] as const;
 // Pluto uses the same ordered primary and fallback servers.
 export const PLUTO_API_BASES = [

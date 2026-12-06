@@ -196,6 +196,7 @@ export default function Player() {
   const [nativeSubtitleTracks, setNativeSubtitleTracks] = useState<any[]>([]);
   const [subtitleLoadError, setSubtitleLoadError] = useState('');
   const [savedSubtitleFiles, setSavedSubtitleFiles] = useState<SavedSubtitleFile[]>([]);
+  const autoSubtitleAppliedKeyRef = useRef('');
   const [savingSubtitleUrl, setSavingSubtitleUrl] = useState('');
   const [subtitleUrlModalOpen, setSubtitleUrlModalOpen] = useState(false);
   const [subtitleUrlInput, setSubtitleUrlInput] = useState('');
@@ -640,14 +641,29 @@ export default function Player() {
     let active = true;
     setSavedSubtitleFiles([]);
     setSubtitleLoadError('');
+    if (autoSubtitleAppliedKeyRef.current !== subtitleMediaKey) {
+      autoSubtitleAppliedKeyRef.current = '';
+    }
     if (!subtitleMediaKey) return undefined;
-    void getSavedSubtitleFiles(subtitleMediaKey)
-      .then((files) => { if (active) setSavedSubtitleFiles(files); })
-      .catch(() => {
+    void (async () => {
+      try {
+        const files = await getSavedSubtitleFiles(subtitleMediaKey);
+        if (!active) return;
+        setSavedSubtitleFiles(files);
+        const preferred = findPreferredSubtitle(files, preferences.preferredSubtitleLanguage);
+        if (!preferred || autoSubtitleAppliedKeyRef.current === subtitleMediaKey) return;
+        const content = await readSavedSubtitleText(preferred);
+        if (!parseCaptions(content).length || !active) return;
+        autoSubtitleAppliedKeyRef.current = subtitleMediaKey;
+        setSubtitleSelection((current) => (
+          current.source === 'off' ? selectLocalSubtitles(content, preferred.language) : current
+        ));
+      } catch {
         if (active) setSubtitleLoadError('Saved subtitles could not be listed on this device.');
-      });
+      }
+    })();
     return () => { active = false; };
-  }, [subtitleMediaKey]);
+  }, [subtitleMediaKey, preferences.preferredSubtitleLanguage]);
   const progress = duration > 0 && Number.isFinite(duration) ? Math.min(1, currentTime / duration) : 0;
   const bufferedProgress = duration > 0 && Number.isFinite(duration) ? Math.min(1, bufferedTime / duration) : 0;
   const isBuffering = shouldShowBufferingIndicator({
@@ -1052,13 +1068,21 @@ export default function Player() {
               season,
               episode,
             );
-            await saveProviderSubtitle({
+            const savedSubtitle = await saveProviderSubtitle({
               mediaKey,
               mediaTitle: baseTitle,
               language: preferred.language,
               code: preferred.code,
               sourceUrl: preferred.url,
             });
+            setSavedSubtitleFiles((current) => [
+              savedSubtitle.file,
+              ...current.filter((file) => !(
+                file.language.toLocaleLowerCase() === savedSubtitle.file.language.toLocaleLowerCase()
+                && file.code.toLocaleLowerCase() === savedSubtitle.file.code.toLocaleLowerCase()
+              )),
+            ]);
+            setSubtitleSelection(selectLocalSubtitles(savedSubtitle.content, savedSubtitle.file.language));
             subtitleDetails = `${preferred.language} subtitles were saved for offline playback.`;
           } else {
             subtitleDetails = `No ${preferences.preferredSubtitleLanguage} subtitle track was provided.`;

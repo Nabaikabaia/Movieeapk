@@ -9,7 +9,14 @@ import { FadeInDown } from 'react-native-reanimated';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
-import { getPluto, getPlutoGuide, type PlutoChannelGuide } from '@/lib/providers';
+import {
+  getPluto,
+  getPlutoCategories,
+  getPlutoCategory,
+  getPlutoGuide,
+  type PlutoCategory,
+  type PlutoChannelGuide,
+} from '@/lib/providers';
 import {
   getPlutoChannelKey,
   getPlutoPlaybackId,
@@ -27,12 +34,21 @@ export default function PlutoTV() {
   const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
   const [favoritesReady, setFavoritesReady] = useState(false);
   const [showFavorites, setShowFavorites] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState('all');
   const [favoriteError, setFavoriteError] = useState('');
   const favoriteIdsRef = useRef<string[]>([]);
   const savedFavoriteIdsRef = useRef<string[]>([]);
   const favoriteWriteRef = useRef(0);
   const favoriteStorageQueueRef = useRef<Promise<void>>(Promise.resolve());
   const query = useQuery({ queryKey: ['pluto', 'channels'], queryFn: getPluto, staleTime: 300_000 });
+  const categoriesQuery = useQuery({ queryKey: ['pluto', 'categories'], queryFn: getPlutoCategories, staleTime: 300_000, retry: false });
+  const categoryQuery = useQuery({
+    queryKey: ['pluto', 'category', selectedCategory],
+    queryFn: () => getPlutoCategory(selectedCategory),
+    enabled: selectedCategory !== 'all',
+    staleTime: 300_000,
+    retry: false,
+  });
   const guideQuery = useQuery({ queryKey: ['pluto', 'guide'], queryFn: getPlutoGuide, staleTime: 60_000, retry: false });
   const channels: any[] = query.data || [];
   const guideByChannel = guideQuery.data || {};
@@ -79,17 +95,41 @@ export default function PlutoTV() {
       });
   };
 
+  const categories: PlutoCategory[] = useMemo(() => {
+    const populated = (categoriesQuery.data || []).filter((category) => category.channelCount > 0);
+    if (populated.length) return populated;
+    const feedCategories = [...new Set(channels.flatMap((channel) => {
+      const values = [channel.category, channel.genre, channel.genres, channel.categories]
+        .flatMap((value) => Array.isArray(value) ? value : [value])
+        .map((value) => String(value || '').trim())
+        .filter(Boolean);
+      return values;
+    }))].sort((left, right) => left.localeCompare(right));
+    return feedCategories.map((name) => ({ id: name, name, channelCount: 0 }));
+  }, [categoriesQuery.data, channels]);
+
   const visible = useMemo(() => {
+    const categoryChannels = selectedCategory === 'all'
+      ? channels
+      : categoryQuery.data?.length
+        ? categoryQuery.data
+        : channels.filter((channel) => {
+          const values = [channel.category, channel.genre, channel.genres, channel.categories]
+            .flatMap((value) => Array.isArray(value) ? value : [value])
+            .map((value) => String(value || '').trim().toLowerCase());
+          return values.includes(selectedCategory.toLowerCase());
+        });
     const term = filter.trim().toLowerCase();
-    return term
-      ? channels.filter((channel) => {
-          const matchesSearch = `${channel.name || ''} ${channel.category || ''} ${channel.slug || ''}`.toLowerCase().includes(term);
-          return matchesSearch && (!showFavorites || favoriteIds.includes(getPlutoChannelKey(channel)));
-        })
-      : showFavorites
-        ? channels.filter((channel) => favoriteIds.includes(getPlutoChannelKey(channel)))
-        : channels;
-  }, [channels, filter, favoriteIds, showFavorites]);
+    return categoryChannels
+      .filter((channel) => {
+        const matchesSearch = `${channel.name || ''} ${channel.category || ''} ${channel.slug || ''}`.toLowerCase().includes(term);
+        return matchesSearch && (!showFavorites || favoriteIds.includes(getPlutoChannelKey(channel)));
+      })
+      .sort((left, right) =>
+        String(left.category || left.genre || '').localeCompare(String(right.category || right.genre || ''))
+        || String(left.name || left.title || '').localeCompare(String(right.name || right.title || '')),
+      );
+  }, [channels, categoryQuery.data, selectedCategory, filter, favoriteIds, showFavorites]);
 
   const openChannel = (channel: any) => {
     const id = getPlutoPlaybackId(channel);
@@ -145,6 +185,35 @@ export default function PlutoTV() {
           <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>Saved · {favoriteIds.length}</Text>
         </Pressable>
       </View>
+      {categories.length ? (
+        <View style={{ marginTop: 12 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 20 }}>
+            <Pressable
+              onPress={() => setSelectedCategory('all')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedCategory === 'all' }}
+              testID="pluto-category-all"
+              style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 17, backgroundColor: selectedCategory === 'all' ? colors.secondary : 'transparent', borderWidth: 1, borderColor: selectedCategory === 'all' ? colors.border : 'transparent' }}
+            >
+              <Text style={{ color: selectedCategory === 'all' ? colors.foreground : colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>All categories</Text>
+            </Pressable>
+            {categories.map((category) => (
+              <Pressable
+                key={category.id}
+                onPress={() => setSelectedCategory(category.name)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedCategory === category.name }}
+                testID={`pluto-category-${category.id}`}
+                style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: 17, backgroundColor: selectedCategory === category.name ? colors.secondary : 'transparent', borderWidth: 1, borderColor: selectedCategory === category.name ? colors.border : 'transparent' }}
+              >
+                <Text style={{ color: selectedCategory === category.name ? colors.foreground : colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>
+                  {category.name}{category.channelCount > 0 ? ` · ${category.channelCount}` : ''}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
       {!!favoriteError ? <Text accessibilityRole="alert" style={{ color: colors.mutedForeground, paddingHorizontal: 20, marginTop: 8, fontSize: 12 }}>{favoriteError}</Text> : null}
 
       {query.isLoading && <Loading label="Finding Pluto channels…" />}
@@ -158,11 +227,16 @@ export default function PlutoTV() {
         </View>
       ) : null}
 
-      {!query.isLoading && !query.isError && !visible.length ? (
+      {selectedCategory !== 'all' && categoryQuery.isLoading ? <Loading label="Loading this channel category…" /> : null}
+      {!query.isLoading && !query.isError && !visible.length && !(selectedCategory !== 'all' && categoryQuery.isLoading) ? (
         <Empty
           icon={showFavorites ? 'heart-outline' : 'tv-outline'}
           title={showFavorites && !favoriteIds.length ? 'No saved channels yet' : 'No channels found'}
-          subtitle={showFavorites && !favoriteIds.length ? 'Tap the heart beside a channel to save it here.' : 'Try a different channel name.'}
+          subtitle={showFavorites && !favoriteIds.length
+            ? 'Tap the heart beside a channel to save it here.'
+            : selectedCategory !== 'all'
+              ? 'The live feed returned no channels in this category.'
+              : 'Try a different channel name.'}
         />
       ) : null}
 

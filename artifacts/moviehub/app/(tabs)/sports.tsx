@@ -27,7 +27,6 @@ import {
   getLocalDateKey,
   addLocalDateDays,
   getSportsHighlights,
-  getSportsLeagues,
   Match,
   MatchState,
   SportsHighlight,
@@ -228,14 +227,6 @@ export default function Sports() {
   const { reconcileMatches } = useSportsMatchAlerts();
   const todayDate = getLocalDateKey();
 
-  const leaguesQuery = useQuery({
-    queryKey: ['sports', 'leagues'],
-    queryFn: ({ signal }) => getSportsLeagues(signal),
-    staleTime: 30 * 60_000,
-    refetchOnMount: 'always',
-    refetchOnReconnect: true,
-    refetchOnWindowFocus: true,
-  });
   const matchesQuery = useQuery({
     queryKey: ['sports', 'matches', selectedDate],
     queryFn: ({ signal }) => getMatches(undefined, selectedDate, signal),
@@ -254,8 +245,16 @@ export default function Sports() {
     refetchOnWindowFocus: true,
   });
 
-  const leagues: SportsLeague[] = leaguesQuery.data || [];
   const allMatches = matchesQuery.isError ? [] : matchesQuery.data || [];
+  const leagues: SportsLeague[] = useMemo(() => {
+    const unique = new Map<string, SportsLeague>();
+    allMatches.forEach((match) => {
+      if (match.competitionId && match.competition && !unique.has(match.competitionId)) {
+        unique.set(match.competitionId, { id: match.competitionId, name: match.competition });
+      }
+    });
+    return [...unique.values()].sort((left, right) => left.name.localeCompare(right.name));
+  }, [allMatches]);
   const categories: SportCategory[] = useMemo(() => {
     const uniqueSports = [...new Set(allMatches.map((match) => match.type).filter(Boolean))];
     return uniqueSports.map((slug) => ({
@@ -296,9 +295,9 @@ export default function Sports() {
     : null;
 
   const refresh = useCallback(() => {
-    void Promise.all([leaguesQuery.refetch(), matchesQuery.refetch(), highlightsQuery.refetch()]);
-  }, [leaguesQuery.refetch, matchesQuery.refetch, highlightsQuery.refetch]);
-  const refreshing = leaguesQuery.isRefetching || matchesQuery.isRefetching || highlightsQuery.isRefetching;
+    void Promise.all([matchesQuery.refetch(), highlightsQuery.refetch()]);
+  }, [matchesQuery.refetch, highlightsQuery.refetch]);
+  const refreshing = matchesQuery.isRefetching || highlightsQuery.isRefetching;
   const hasFocusedOnce = useRef(false);
 
   useEffect(() => {
@@ -503,8 +502,6 @@ export default function Sports() {
             })}
           </ScrollView>
         </View>
-      ) : leaguesQuery.isError ? (
-        <Text style={[styles.inlineError, { color: colors.mutedForeground }]}>League filters are temporarily unavailable.</Text>
       ) : null}
 
       <View style={styles.filterSection}>
