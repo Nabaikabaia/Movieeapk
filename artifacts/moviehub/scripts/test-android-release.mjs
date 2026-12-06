@@ -72,8 +72,8 @@ try {
   assert.equal(manifest.payload.versionCode, appConfig.android.versionCode);
   assert.ok(manifest.payload.apkUrl.endsWith(`/releases/download/${releaseTag}/Nabees-Moviehub.apk`));
   assert.equal(verifyAndroidReleaseManifest(manifest, publicKeyBase64).appId, 'online.nabees.moviehub');
-  assert.equal(getAndroidReleaseCompatibility(manifest.payload, 0, 24), 'available');
-  assert.equal(getAndroidReleaseCompatibility(manifest.payload, 1, 24), 'current');
+  assert.equal(getAndroidReleaseCompatibility(manifest.payload, appConfig.android.versionCode - 1, 24), 'available');
+  assert.equal(getAndroidReleaseCompatibility(manifest.payload, appConfig.android.versionCode, 24), 'current');
   assert.equal(getAndroidReleaseCompatibility(manifest.payload, 0, 23), 'unsupported');
   const fetchedManifest = await fetchSignedAndroidReleaseManifest(
     'https://github.com/nabees/moviehub/releases/latest/download/update-manifest.json',
