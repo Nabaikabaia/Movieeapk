@@ -3,3 +3,4 @@
 - [Account sync scope](account-sync-scope.md) — sync selected preferences only; keep media, viewing data, onboarding, and device permissions local.
 - [GitHub push cadence](github-push-cadence.md) — push tested Moviehub code updates to the connected repository as they are completed.
 - [Expo Android download resume safety](expo-android-download-resume.md) — verify HTTP 206 and the exact Content-Range before resuming, because Android otherwise appends ignored-range responses.
+- [Expo deep-link screenshots](expo-preview-deep-links.md) — wait for an unvisited route to finish bundling before judging its first preview screenshot.
