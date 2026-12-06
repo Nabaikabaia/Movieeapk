@@ -11,12 +11,12 @@ import {
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Network from 'expo-network';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
-import { findMovies, getMovies, isAdultContent, Movie } from '@/lib/providers';
+import { findMoviesPage, getMovies, isAdultContent, Movie } from '@/lib/providers';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useSearchHistory } from '@/lib/SearchHistory';
 import { normalizeSearchQuery, searchQueryKey } from '@/lib/searchHistoryCore';
@@ -25,6 +25,7 @@ import { Empty, Poster, Problem } from '@/lib/ui';
 export default function Search() {
   const colors = useColors();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { preferences } = useUserPreferences();
   const {
@@ -65,9 +66,16 @@ export default function Search() {
     return () => clearTimeout(timeout);
   }, [text]);
 
-  const results = useQuery({
+  const results = useInfiniteQuery({
     queryKey: ['search-results', searchQueryKey(term), contentFilter],
-    queryFn: () => findMovies(term, 1, 30, contentFilter === 'all' ? 0 : contentFilter === 'movies' ? 1 : 2),
+    queryFn: ({ pageParam }) => findMoviesPage(
+      term,
+      pageParam,
+      30,
+      contentFilter === 'all' ? 0 : contentFilter === 'movies' ? 1 : 2,
+    ),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.currentPage + 1 : undefined,
     enabled: term.length > 1,
     staleTime: 0,
     refetchOnMount: 'always',
@@ -84,6 +92,12 @@ export default function Search() {
 
   const searchFor = (value: string) => {
     const query = normalizeSearchQuery(value);
+    if (query.length > 1) {
+      void queryClient.removeQueries({
+        queryKey: ['search-results', searchQueryKey(query), contentFilter],
+        exact: true,
+      });
+    }
     setText(query);
     setTerm(query);
     if (query.length > 1) record(query);
@@ -112,15 +126,24 @@ export default function Search() {
   const showResults = typedText.length > 1;
   const suggestionsAreCurrent = searchQueryKey(term) === searchQueryKey(typedText);
   const offline = internetAvailable === false;
-  const filteredResults = (results.data || []).filter((movie) => (
-    !preferences.parentalControlsEnabled || !isAdultContent(movie)
-  ));
+  const allSearchResults = results.data?.pages.flatMap((page) => page.items) || [];
+  const seenResultIds = new Set<string>();
+  const filteredResults = allSearchResults.filter((movie) => {
+    if (preferences.parentalControlsEnabled && isAdultContent(movie)) return false;
+    const id = String(movie.subjectId || movie.detailPath || movie.title || '')
+      .trim()
+      .toLocaleLowerCase();
+    if (id && seenResultIds.has(id)) return false;
+    if (id) seenResultIds.add(id);
+    return true;
+  });
   const filteredPopular = (popular.data || []).filter((movie) => (
     !preferences.parentalControlsEnabled || !isAdultContent(movie)
   ));
   const remoteSuggestions = suggestionsAreCurrent ? filteredResults.slice(0, 5) : [];
   const resultItems = suggestionsAreCurrent ? filteredResults : [];
   const waitingForCurrentTerm = showResults && !suggestionsAreCurrent;
+  const searchingInitialResults = results.isFetching && !results.isFetchingNextPage;
   const recentSearches = searchHistory.slice(0, 8);
   const filterLabel = contentFilter === 'all' ? 'titles' : contentFilter;
   const filterOptions = [
@@ -311,7 +334,7 @@ export default function Search() {
                   <Ionicons name="sparkles-outline" size={14} color={colors.primary} />
                   <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 13 }}>Live matches</Text>
                 </View>
-                {results.isFetching || waitingForCurrentTerm ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                {searchingInitialResults || waitingForCurrentTerm ? <ActivityIndicator size="small" color={colors.primary} /> : null}
               </View>
               {remoteSuggestions.length ? (
                 <View style={{ borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
@@ -343,7 +366,7 @@ export default function Search() {
                 </View>
               ) : (
                 <View style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, borderRadius: 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
-                  {showResults && (results.isFetching || waitingForCurrentTerm) ? (
+                  {showResults && (searchingInitialResults || waitingForCurrentTerm) ? (
                     <ActivityIndicator size="small" color={colors.primary} />
                   ) : (
                     <Ionicons name="search-outline" size={15} color={colors.mutedForeground} />
@@ -351,7 +374,7 @@ export default function Search() {
                   <Text style={{ flex: 1, color: colors.mutedForeground, fontSize: 11, lineHeight: 16 }}>
                     {typedText.length < 2
                       ? 'Enter at least two characters to search the live catalogue.'
-                      : results.isFetching || waitingForCurrentTerm
+                      : searchingInitialResults || waitingForCurrentTerm
                         ? 'Searching live titles…'
                         : 'No quick matches yet. Check the full results below.'}
                   </Text>
@@ -365,10 +388,10 @@ export default function Search() {
                   <View>
                     <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 15 }}>Results</Text>
                     <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 2 }}>
-                      {results.isFetching ? `Searching live ${filterLabel}…` : resultItems.length ? `${resultItems.length} ${filterLabel} found` : `Live ${filterLabel} search`}
+                      {searchingInitialResults ? `Searching live ${filterLabel}…` : resultItems.length ? `${resultItems.length} ${filterLabel} found` : `Live ${filterLabel} search`}
                     </Text>
                   </View>
-                  {results.isFetching ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                  {searchingInitialResults ? <ActivityIndicator size="small" color={colors.primary} /> : null}
                 </View>
                 <View
                   accessibilityRole="radiogroup"
@@ -439,7 +462,51 @@ export default function Search() {
                 )}
                 {offline && resultItems.length ? (
                   <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 10 }}>
-                    Showing saved results. Reconnect to refresh.
+                    Showing previously loaded results. Reconnect to load more live titles.
+                  </Text>
+                ) : null}
+                {resultItems.length && results.isFetchNextPageError ? (
+                  <Problem
+                    message={offline
+                      ? 'No internet connection. Reconnect and retry loading more titles.'
+                      : 'More titles could not be loaded. Try again.'}
+                    retry={() => void results.fetchNextPage()}
+                  />
+                ) : null}
+                {resultItems.length && results.hasNextPage && !results.isFetchNextPageError ? (
+                  <Pressable
+                    onPress={() => void results.fetchNextPage()}
+                    disabled={results.isFetchingNextPage || offline}
+                    accessibilityRole="button"
+                    accessibilityLabel={offline ? 'Reconnect to load more titles' : 'Load more titles'}
+                    testID="search-load-more"
+                    style={{
+                      minHeight: 46,
+                      marginTop: 18,
+                      borderRadius: 14,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                      backgroundColor: colors.card,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexDirection: 'row',
+                      gap: 8,
+                      opacity: results.isFetchingNextPage || offline ? 0.65 : 1,
+                    }}
+                  >
+                    {results.isFetchingNextPage ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                    <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>
+                      {results.isFetchingNextPage ? 'Loading more titles…' : offline ? 'Reconnect to load more' : 'Load more titles'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {resultItems.length && !results.hasNextPage && !results.isFetching ? (
+                  <Text
+                    accessibilityRole="text"
+                    testID="search-end-of-results"
+                    style={{ color: colors.mutedForeground, fontSize: 11, textAlign: 'center', marginTop: 18 }}
+                  >
+                    You’ve reached the end of the results.
                   </Text>
                 ) : null}
               </>

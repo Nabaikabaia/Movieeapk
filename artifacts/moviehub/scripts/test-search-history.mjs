@@ -108,9 +108,17 @@ assert.match(searchScreen, /record\(query\)/, 'submitting a query should update 
 assert.match(searchScreen, /refetchOnReconnect:\s*true/, 'live search should refresh when connectivity returns');
 assert.match(searchScreen, /refetchOnMount:\s*'always'/, 'cached live results should refresh when the search screen opens');
 assert.doesNotMatch(searchScreen, /TRENDING_SEARCHES|results\.error\.message/, 'do not show invented trend data or raw provider errors');
+assert.match(searchScreen, /useInfiniteQuery/, 'search should request provider results page by page');
+assert.match(searchScreen, /findMoviesPage\(\s*term,\s*pageParam/, 'each live search page should use the active query');
+assert.match(searchScreen, /getNextPageParam:\s*\(lastPage\)\s*=>\s*lastPage\.hasMore/, 'pagination should stop when the provider reports no more results');
+assert.match(searchScreen, /search-load-more/, 'viewers should have an explicit load-more action');
+assert.match(searchScreen, /isFetchNextPageError/, 'failed later pages should offer a retry state');
+assert.match(searchScreen, /search-end-of-results/, 'viewers should be told when results end');
+assert.match(searchScreen, /removeQueries\(\{[\s\S]*searchQueryKey\(query\)/, 'rerunning a recent search should discard cached pages before fetching fresh results');
+assert.match(searchScreen, /seenResultIds\.has\(id\)/, 'titles repeated across pages should only appear once');
 const homeScreen = await readFile(new URL('../app/(tabs)/index.tsx', import.meta.url), 'utf8');
 assert.match(homeScreen, /personalized-search/);
 assert.match(homeScreen, /rankRecentSearchMovies/);
 assert.match(homeScreen, /filterPersonalizedMovies/);
 
-console.log('Search history checks passed: local persistence/reload, deduplication, recency, rerun/removal/clear, recommendation ranking, safety filters, and reconnect refresh.');
+console.log('Search checks passed: local history, query reruns, pagination, deduplication, retry/end states, recommendation ranking, safety filters, and reconnect refresh.');
