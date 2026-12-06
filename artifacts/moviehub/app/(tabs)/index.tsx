@@ -32,9 +32,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { GENRES, MOVIE_CATEGORIES } from '@/lib/catalog';
 import { findMovies, getMovies, isAdultContent, Movie } from '@/lib/providers';
-import { getMovieGenreSlugs, selectDailyMovie } from '@/lib/personalizedRecommendations';
+import {
+  filterPersonalizedMovies,
+  getMovieGenreSlugs,
+  rankRecentSearchMovies,
+  selectDailyMovie,
+} from '@/lib/personalizedRecommendations';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
+import { useSearchHistory } from '@/lib/SearchHistory';
+import { getRecommendationSearchTerms, searchQueryKey } from '@/lib/searchHistoryCore';
 import { useHiddenRecommendations } from '@/lib/HiddenRecommendations';
 import { getTourAnchors, subscribeToTourAnchors, type TourAnchorFrame } from '@/lib/FirstRunTourAnchors';
 import { PersonalizedRails } from '@/components/PersonalizedRails';
@@ -189,6 +196,7 @@ export default function Home() {
   const queryClient = useQueryClient();
   const { preferences, isReady, setAppTourComplete } = useUserPreferences();
   const { items: watchHistory, isReady: watchHistoryReady } = useWatchHistory();
+  const { items: searchHistory, isReady: searchHistoryReady } = useSearchHistory();
   const { items: hiddenRecommendations, isReady: hiddenRecommendationsReady, hide } = useHiddenRecommendations();
   const [tourStep, setTourStep] = useState(0);
   const [tourOpen, setTourOpen] = useState(false);
@@ -219,6 +227,10 @@ export default function Home() {
     () => recentHistory.map(({ movie }) => getMovieGenreSlugs(movie)),
     [recentHistory],
   );
+  const recentSearchTerms = useMemo(
+    () => getRecommendationSearchTerms(searchHistory),
+    [searchHistory],
+  );
   const recommendationGenreSlugs = useMemo(
     () => [...new Set([
       ...preferences.preferredGenres.slice(0, 3),
@@ -232,7 +244,7 @@ export default function Home() {
       return {
         queryKey: ['moviehub', 'personalized-genre', slug],
         queryFn: () => findMovies(genre?.query || slug, 1, 10),
-        enabled: !!genre && isReady && watchHistoryReady,
+        enabled: !!genre && isReady && watchHistoryReady && searchHistoryReady,
         staleTime: 300_000,
         refetchOnReconnect: true,
         refetchOnMount: 'always' as const,
@@ -240,6 +252,21 @@ export default function Home() {
       };
     }),
   });
+  const searchRecommendationQueries = useQueries({
+    queries: recentSearchTerms.map((term) => ({
+      queryKey: ['moviehub', 'personalized-search', searchQueryKey(term)],
+      queryFn: () => findMovies(term, 1, 12),
+      enabled: isReady && watchHistoryReady && searchHistoryReady,
+      staleTime: 300_000,
+      refetchOnReconnect: true,
+      refetchOnMount: 'always' as const,
+      retry: 1,
+    })),
+  });
+  const searchRecommendedMovies = useMemo(
+    () => rankRecentSearchMovies(searchRecommendationQueries.map((query) => query.data || [])),
+    [searchRecommendationQueries],
+  );
 
   const heroSlides = useMemo(() => {
     const seen = new Set<string>();
@@ -273,22 +300,15 @@ export default function Home() {
   );
   const becauseYouWatched = useMemo(() => recentHistory.map((item, index) => {
     const genreSlugs = recentGenreSlugs[index] || [];
-    const seen = new Set<string>();
-    const items = genreSlugs.flatMap((slug) => recommendationRowsByGenre.get(slug) || [])
-      .filter((movie) => {
-        const id = String(movie.subjectId);
-        if (
-          !id
-          || !movie.title
-          || watchedIds.has(id)
-          || hiddenIds.has(id)
-          || (preferences.parentalControlsEnabled && isAdultContent(movie))
-          || seen.has(id)
-        ) return false;
-        seen.add(id);
-        return true;
-      })
-      .slice(0, 10);
+    const items = filterPersonalizedMovies(
+      genreSlugs.flatMap((slug) => recommendationRowsByGenre.get(slug) || []),
+      {
+        watchedIds,
+        hiddenIds,
+        parentalControlsEnabled: preferences.parentalControlsEnabled,
+        isAdultContent,
+      },
+    ).slice(0, 10);
     return { title: item.movie.title, items };
   }).filter((row) => row.items.length > 0), [
     preferences.parentalControlsEnabled,
@@ -299,39 +319,42 @@ export default function Home() {
     watchedIds,
   ]);
   const youMayLike = useMemo(() => {
-    const seen = new Set<string>();
-    return recommendationGenreQueries.flatMap((query) => query.data || [])
-      .filter((movie) => {
-        const id = String(movie.subjectId);
-        if (
-          !id
-          || !movie.title
-          || watchedIds.has(id)
-          || hiddenIds.has(id)
-          || (preferences.parentalControlsEnabled && isAdultContent(movie))
-          || seen.has(id)
-        ) return false;
-        seen.add(id);
-        return true;
-      })
+    return filterPersonalizedMovies([
+      ...searchRecommendedMovies,
+      ...recommendationGenreQueries.flatMap((query) => query.data || []),
+    ], {
+      watchedIds,
+      hiddenIds,
+      parentalControlsEnabled: preferences.parentalControlsEnabled,
+      isAdultContent,
+    })
       .slice(0, 12);
-  }, [hiddenIds, preferences.parentalControlsEnabled, recommendationGenreQueries, watchedIds]);
-  const dailyCandidates = useMemo(() => [
+  }, [hiddenIds, preferences.parentalControlsEnabled, recommendationGenreQueries, searchRecommendedMovies, watchedIds]);
+  const dailyCandidates = useMemo(() => filterPersonalizedMovies([
     ...youMayLike,
     ...(categoryQueries[0]?.data || []),
-  ].filter((movie) => !preferences.parentalControlsEnabled || !isAdultContent(movie)), [
+  ], {
+    watchedIds,
+    hiddenIds,
+    parentalControlsEnabled: preferences.parentalControlsEnabled,
+    isAdultContent,
+  }), [
     categoryQueries,
+    hiddenIds,
     preferences.parentalControlsEnabled,
     youMayLike,
+    watchedIds,
   ]);
   const dailyPick = useMemo(
     () => selectDailyMovie(dailyCandidates, recommendationDay, new Set([...watchedIds, ...hiddenIds])),
     [dailyCandidates, hiddenIds, recommendationDay, watchedIds],
   );
-  const personalizedLoading = !watchHistoryReady || !hiddenRecommendationsReady || !isReady
+  const personalizedLoading = !watchHistoryReady || !searchHistoryReady || !hiddenRecommendationsReady || !isReady
     || recommendationGenreQueries.some((query) => query.isFetching)
+    || searchRecommendationQueries.some((query) => query.isFetching)
     || !!categoryQueries[0]?.isFetching;
   const personalizedProviderFailed = recommendationGenreQueries.some((query) => query.isError)
+    || searchRecommendationQueries.some((query) => query.isError)
     || categoryQueries[0]?.isError === true;
   const refreshPersonalizedData = useCallback(() => {
     setRecommendationDay(getLocalDayKey(new Date()));

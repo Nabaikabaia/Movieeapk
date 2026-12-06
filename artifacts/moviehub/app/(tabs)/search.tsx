@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Keyboard,
   Pressable,
   ScrollView,
@@ -11,55 +12,105 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
+import * as Network from 'expo-network';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { findMovies, getMovies, isAdultContent, Movie } from '@/lib/providers';
 import { useUserPreferences } from '@/lib/UserPreferences';
+import { useSearchHistory } from '@/lib/SearchHistory';
+import { normalizeSearchQuery, searchQueryKey } from '@/lib/searchHistoryCore';
 import { Empty, Poster, Problem } from '@/lib/ui';
-
-const TRENDING_SEARCHES = ['Action', 'K-Drama', 'Anime', 'Nollywood', 'Romance', 'Sci-Fi', 'Thriller', 'Comedy'];
 
 export default function Search() {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { preferences } = useUserPreferences();
+  const {
+    items: searchHistory,
+    isReady: searchHistoryReady,
+    storageError,
+    record,
+    remove,
+    clear,
+  } = useSearchHistory();
   const [text, setText] = useState('');
   const [term, setTerm] = useState('');
+  const [internetAvailable, setInternetAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const timeout = setTimeout(() => setTerm(text.trim()), 220);
+    let active = true;
+    const updateNetworkState = (state: Network.NetworkState) => {
+      if (!active) return;
+      if (state.isConnected === false || state.isInternetReachable === false) {
+        setInternetAvailable(false);
+      } else if (state.isConnected === true || state.isInternetReachable === true) {
+        setInternetAvailable(true);
+      } else {
+        setInternetAvailable(null);
+      }
+    };
+    const subscription = Network.addNetworkStateListener(updateNetworkState);
+    void Network.getNetworkStateAsync().then(updateNetworkState).catch(() => undefined);
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const timeout = setTimeout(() => setTerm(normalizeSearchQuery(text)), 240);
     return () => clearTimeout(timeout);
   }, [text]);
 
   const results = useQuery({
-    queryKey: ['search-results', term],
+    queryKey: ['search-results', searchQueryKey(term)],
     queryFn: () => findMovies(term),
     enabled: term.length > 1,
+    staleTime: 300_000,
+    refetchOnMount: 'always',
+    refetchOnReconnect: true,
   });
   const popular = useQuery({
-    queryKey: ['search-popular'],
+    queryKey: ['moviehub', 'search-popular'],
     queryFn: () => getMovies('popular', 1, 12),
     staleTime: 300_000,
+    refetchOnReconnect: true,
+    refetchOnMount: 'always',
+    retry: 1,
   });
 
   const searchFor = (value: string) => {
-    setText(value);
-    setTerm(value.trim());
+    const query = normalizeSearchQuery(value);
+    setText(query);
+    setTerm(query);
+    if (query.length > 1) record(query);
+    Keyboard.dismiss();
   };
-  const openMovie = (movie: Movie) => {
+  const submitSearch = () => {
+    const query = normalizeSearchQuery(text);
+    if (query.length > 1) {
+      record(query);
+      setTerm(query);
+    }
+    Keyboard.dismiss();
+  };
+  const clearInput = () => {
+    setText('');
+    setTerm('');
+  };
+  const openMovie = (movie: Movie, searchedQuery?: string) => {
+    if (searchedQuery) record(searchedQuery);
     Keyboard.dismiss();
     router.push({ pathname: '/movie', params: { id: String(movie.subjectId), detailPath: String(movie.detailPath || '') } });
   };
 
-  const typedText = text.trim();
+  const typedText = normalizeSearchQuery(text);
   const showSearchSuggestions = typedText.length > 0;
   const showResults = typedText.length > 1;
-  const suggestionsAreCurrent = term === typedText;
-  const matchingTrending = showSearchSuggestions
-    ? TRENDING_SEARCHES.filter((query) => query.toLowerCase().includes(typedText.toLowerCase())).slice(0, 4)
-    : [];
+  const suggestionsAreCurrent = searchQueryKey(term) === searchQueryKey(typedText);
+  const offline = internetAvailable === false;
   const filteredResults = (results.data || []).filter((movie) => (
     !preferences.parentalControlsEnabled || !isAdultContent(movie)
   ));
@@ -67,11 +118,9 @@ export default function Search() {
     !preferences.parentalControlsEnabled || !isAdultContent(movie)
   ));
   const remoteSuggestions = suggestionsAreCurrent ? filteredResults.slice(0, 5) : [];
-  const suggestionItems = remoteSuggestions.length
-    ? remoteSuggestions
-    : matchingTrending.map((title) => ({ title, subjectId: '' } as Movie));
   const resultItems = suggestionsAreCurrent ? filteredResults : [];
   const waitingForCurrentTerm = showResults && !suggestionsAreCurrent;
+  const recentSearches = searchHistory.slice(0, 8);
 
   return (
     <KeyboardAvoidingView
@@ -80,19 +129,19 @@ export default function Search() {
     >
       <View style={{ paddingTop: insets.top + 12, paddingBottom: 12 }}>
         <View style={{ paddingHorizontal: 20, marginBottom: 17 }}>
-          <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10, letterSpacing: 1.6 }}>FIND YOUR NEXT FAVORITE</Text>
+          <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10, letterSpacing: 1.6 }}>DISCOVER SOMETHING NEW</Text>
           <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', marginTop: 4 }}>
             <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: 29 }}>Search</Text>
-            <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', fontSize: 11, paddingBottom: 5 }}>Movies · series · more</Text>
+            <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', fontSize: 11, paddingBottom: 5 }}>Movies and series</Text>
           </View>
         </View>
-        <View style={{ marginHorizontal: 18, minHeight: 54, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, borderRadius: 18, backgroundColor: colors.card, borderWidth: 1, borderColor: text ? colors.primary : colors.border }}>
+        <View style={{ marginHorizontal: 18, minHeight: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 15, borderRadius: 19, backgroundColor: colors.card, borderWidth: 1, borderColor: text ? colors.primary : colors.border }}>
           <Ionicons name="search" size={19} color={text ? colors.primary : colors.mutedForeground} />
           <TextInput
             value={text}
             onChangeText={setText}
             returnKeyType="search"
-            onSubmitEditing={() => { setTerm(text.trim()); Keyboard.dismiss(); }}
+            onSubmitEditing={submitSearch}
             placeholder="Search movies, shows, actors…"
             placeholderTextColor={colors.mutedForeground}
             style={{ flex: 1, color: colors.foreground, paddingVertical: 14, paddingHorizontal: 11, fontFamily: 'Outfit_500Medium', fontSize: 14 }}
@@ -101,8 +150,10 @@ export default function Search() {
           />
           {text ? (
             <Pressable
-              onPress={() => { setText(''); setTerm(''); }}
+              onPress={clearInput}
               accessibilityLabel="Clear search"
+              accessibilityRole="button"
+              testID="clear-search-input"
               hitSlop={8}
             >
               <Ionicons name="close-circle" size={19} color={colors.mutedForeground} />
@@ -115,47 +166,115 @@ export default function Search() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 125 }}
+        contentContainerStyle={{ paddingBottom: 130 }}
       >
         {!showSearchSuggestions ? (
           <>
-            <View style={{ paddingHorizontal: 20, marginTop: 9 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 13 }}>
-                <Ionicons name="trending-up" size={16} color={colors.primary} />
-                <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 15 }}>Trending searches</Text>
-              </View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9 }}>
-                {TRENDING_SEARCHES.map((query, index) => (
+            <View style={{ marginHorizontal: 18, marginTop: 8, padding: 15, borderRadius: 20, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 11 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ width: 30, height: 30, borderRadius: 11, backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
+                    <Ionicons name="time-outline" size={16} color={colors.primary} />
+                  </View>
+                  <View>
+                    <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 14 }}>Recent searches</Text>
+                    <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 2 }}>
+                      {searchHistoryReady ? `${searchHistory.length} saved on this device` : 'Loading your history…'}
+                    </Text>
+                  </View>
+                </View>
+                {searchHistoryReady && searchHistory.length ? (
                   <Pressable
-                    key={query}
-                    onPress={() => searchFor(query)}
-                    testID={`trending-search-${index}`}
-                    style={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 13, paddingVertical: 10, borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
+                    onPress={clear}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear search history"
+                    testID="clear-search-history"
+                    hitSlop={8}
+                    style={{ paddingVertical: 7, paddingHorizontal: 9 }}
                   >
-                    <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 10 }}>{String(index + 1).padStart(2, '0')}</Text>
-                    <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{query}</Text>
-                    <Ionicons name="arrow-up-outline" size={12} color={colors.mutedForeground} />
+                    <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 11 }}>Clear all</Text>
                   </Pressable>
-                ))}
+                ) : null}
               </View>
+
+              {recentSearches.length ? (
+                <View style={{ gap: 4 }}>
+                  {recentSearches.map((entry, index) => (
+                    <View
+                      key={`${entry.query.toLocaleLowerCase()}-${entry.searchedAt}`}
+                      style={{ minHeight: 43, flexDirection: 'row', alignItems: 'center', borderTopWidth: index === 0 ? 0 : 1, borderTopColor: colors.border }}
+                    >
+                      <Pressable
+                        onPress={() => searchFor(entry.query)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Search again for ${entry.query}`}
+                        testID={`search-history-entry-${index}`}
+                        style={{ flex: 1, minHeight: 43, flexDirection: 'row', alignItems: 'center', gap: 10, paddingRight: 8 }}
+                      >
+                        <Ionicons name="time-outline" size={15} color={colors.mutedForeground} />
+                        <Text numberOfLines={1} style={{ flex: 1, color: colors.foreground, fontFamily: 'Outfit_500Medium', fontSize: 12 }}>{entry.query}</Text>
+                        <Ionicons name="arrow-up-outline" size={14} color={colors.mutedForeground} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => remove(entry.query)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${entry.query} from search history`}
+                        testID={`remove-search-history-${index}`}
+                        hitSlop={8}
+                        style={{ width: 34, height: 36, alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <Ionicons name="close" size={16} color={colors.mutedForeground} />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              ) : searchHistoryReady ? (
+                <View style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, borderRadius: 13, backgroundColor: colors.background }}>
+                  <Ionicons name="search-outline" size={17} color={colors.mutedForeground} />
+                  <Text style={{ color: colors.mutedForeground, fontSize: 11, lineHeight: 16 }}>
+                    Searches you submit will appear here for quick access.
+                  </Text>
+                </View>
+              ) : (
+                <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={{ color: colors.mutedForeground, fontSize: 11 }}>Loading saved searches…</Text>
+                </View>
+              )}
+
+              {storageError ? (
+                <Text accessibilityRole="alert" style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 8 }}>
+                  {storageError}
+                </Text>
+              ) : null}
             </View>
 
-            <View style={{ marginTop: 28 }}>
+            <View style={{ marginTop: 24 }}>
               <View style={{ paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13 }}>
                 <View>
                   <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 17 }}>Popular right now</Text>
-                  <Text style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 3 }}>Worth a look tonight</Text>
+                  <Text style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 3 }}>Live picks from the catalogue</Text>
                 </View>
-                {popular.isFetching ? <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 8, letterSpacing: 1 }}>UPDATING</Text> : null}
+                {popular.isFetching ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 8, letterSpacing: 1 }}>UPDATING</Text>
+                  </View>
+                ) : null}
               </View>
-              {popular.isError ? (
-                <Problem message="Popular titles are temporarily unavailable." retry={() => void popular.refetch()} />
-              ) : filteredPopular.length ? (
+              {filteredPopular.length ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
                   {filteredPopular.slice(0, 12).map((movie) => (
                     <Poster key={movie.subjectId} movie={movie} width={112} onPress={() => openMovie(movie)} />
                   ))}
                 </ScrollView>
+              ) : popular.isError || popular.isPaused || offline ? (
+                <Problem
+                  message={offline
+                    ? 'No internet connection. Reconnect to load live catalogue titles.'
+                    : 'Popular titles could not be loaded. Try again in a moment.'}
+                  retry={() => void popular.refetch()}
+                />
               ) : popular.isFetching ? (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}>
                   {[0, 1, 2, 3].map((index) => (
@@ -166,57 +285,68 @@ export default function Search() {
                     </View>
                   ))}
                 </ScrollView>
-              ) : !popular.isFetching ? (
-                <Empty icon="film-outline" title="Popular titles will appear here" subtitle="Browse the catalogue while trending picks load." />
+              ) : null}
+              {offline && filteredPopular.length ? (
+                <Text style={{ color: colors.mutedForeground, fontSize: 10, marginHorizontal: 20, marginTop: 9 }}>
+                  Showing saved titles. Reconnect to refresh.
+                </Text>
+              ) : null}
+              {!popular.isFetching && !popular.isError && !filteredPopular.length ? (
+                <Empty icon="film-outline" title="No titles to show yet" subtitle="Live catalogue picks will appear when available." />
               ) : null}
             </View>
-
           </>
         ) : (
           <View style={{ paddingHorizontal: 20, paddingTop: 4 }}>
             <View style={{ marginBottom: 15 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Ionicons name="flash-outline" size={14} color={colors.primary} />
-                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 13 }}>Suggestions</Text>
+                  <Ionicons name="sparkles-outline" size={14} color={colors.primary} />
+                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 13 }}>Live matches</Text>
                 </View>
-                {results.isFetching || waitingForCurrentTerm ? (
-                  <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 9 }}>UPDATING</Text>
-                ) : null}
+                {results.isFetching || waitingForCurrentTerm ? <ActivityIndicator size="small" color={colors.primary} /> : null}
               </View>
-              {suggestionItems.length ? (
+              {remoteSuggestions.length ? (
                 <View style={{ borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' }}>
-                  {suggestionItems.map((movie, index) => (
+                  {remoteSuggestions.map((movie, index) => (
                     <Pressable
-                      key={movie.subjectId || `${movie.title}-${index}`}
-                      onPress={() => movie.subjectId ? openMovie(movie) : searchFor(movie.title)}
+                      key={movie.subjectId}
+                      onPress={() => openMovie(movie, typedText)}
                       testID={`search-suggestion-${index}`}
-                      style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10, paddingVertical: 7, borderBottomWidth: index < suggestionItems.length - 1 ? 1 : 0, borderBottomColor: colors.border }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${movie.title}`}
+                      style={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 11, paddingVertical: 7, borderBottomWidth: index < remoteSuggestions.length - 1 ? 1 : 0, borderBottomColor: colors.border }}
                     >
                       {movie.coverUrl || movie.cover?.url ? (
-                        <Image source={{ uri: movie.coverUrl || movie.cover?.url }} contentFit="cover" cachePolicy="disk" transition={160} style={{ width: 30, height: 38, borderRadius: 7, backgroundColor: colors.secondary }} />
+                        <Image source={{ uri: movie.coverUrl || movie.cover?.url }} contentFit="cover" cachePolicy="disk" transition={160} style={{ width: 34, height: 42, borderRadius: 8, backgroundColor: colors.secondary }} />
                       ) : (
-                        <View style={{ width: 30, height: 38, borderRadius: 7, backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
+                        <View style={{ width: 34, height: 42, borderRadius: 8, backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
                           <Ionicons name="search" size={14} color={colors.mutedForeground} />
                         </View>
                       )}
                       <View style={{ flex: 1 }}>
-                        <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 11 }}>{movie.title}</Text>
-                        {movie.subjectId ? (
-                          <Text style={{ color: colors.mutedForeground, fontSize: 9, marginTop: 2 }}>
-                            {movie.releaseDate?.slice(0, 4) || 'Movie'}{movie.subjectType === 2 ? ' · Series' : ''}
-                          </Text>
-                        ) : null}
+                        <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{movie.title}</Text>
+                        <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 3 }}>
+                          {movie.releaseDate?.slice(0, 4) || 'Movie'}{movie.subjectType === 2 ? ' · Series' : ''}
+                        </Text>
                       </View>
-                      <Ionicons name="arrow-up-outline" size={14} color={colors.mutedForeground} />
+                      <Ionicons name="arrow-forward" size={15} color={colors.mutedForeground} />
                     </Pressable>
                   ))}
                 </View>
               ) : (
-                <View style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 11, borderRadius: 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
-                  <Ionicons name="search-outline" size={14} color={colors.mutedForeground} />
-                  <Text style={{ color: colors.mutedForeground, fontSize: 10 }}>
-                    {typedText.length < 2 ? 'Type one more character for live matches.' : results.isFetching || waitingForCurrentTerm ? 'Finding matches as you type…' : 'No title suggestions yet.'}
+                <View style={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, borderRadius: 13, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+                  {showResults && (results.isFetching || waitingForCurrentTerm) ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Ionicons name="search-outline" size={15} color={colors.mutedForeground} />
+                  )}
+                  <Text style={{ flex: 1, color: colors.mutedForeground, fontSize: 11, lineHeight: 16 }}>
+                    {typedText.length < 2
+                      ? 'Enter at least two characters to search the live catalogue.'
+                      : results.isFetching || waitingForCurrentTerm
+                        ? 'Searching live titles…'
+                        : 'No quick matches yet. Check the full results below.'}
                   </Text>
                 </View>
               )}
@@ -225,28 +355,47 @@ export default function Search() {
             {showResults ? (
               <>
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 14 }}>Results</Text>
-                  {results.isFetching || waitingForCurrentTerm ? <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 9 }}>SEARCHING</Text> : null}
-                  {!results.isFetching && resultItems.length ? <Text style={{ color: colors.mutedForeground, fontSize: 9 }}>{resultItems.length} found</Text> : null}
-                </View>
-                {suggestionsAreCurrent && results.isError ? (
-                  <Problem message={results.error.message} retry={() => void results.refetch()} />
-                ) : resultItems.length ? (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 14 }}>
-                    {resultItems.map((movie) => <Poster key={movie.subjectId} movie={movie} width={145} onPress={() => openMovie(movie)} />)}
+                  <View>
+                    <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 15 }}>Results</Text>
+                    <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 2 }}>
+                      {results.isFetching ? 'Refreshing live catalogue…' : resultItems.length ? `${resultItems.length} titles found` : 'Live catalogue search'}
+                    </Text>
                   </View>
+                  {results.isFetching ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                </View>
+                {resultItems.length ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 14 }}>
+                    {resultItems.map((movie) => <Poster key={movie.subjectId} movie={movie} width={145} onPress={() => openMovie(movie, typedText)} />)}
+                  </View>
+                ) : offline || results.isPaused ? (
+                  <Problem
+                    message="No internet connection. Reconnect to search the live catalogue."
+                    retry={() => void results.refetch()}
+                  />
                 ) : waitingForCurrentTerm || results.isFetching ? (
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 }}>
                     {[0, 1, 2, 3].map((index) => (
                       <View key={index} style={{ width: '47%', height: 180, borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }} />
                     ))}
                   </View>
+                ) : results.isError ? (
+                  <Problem
+                    message={offline
+                      ? 'No internet connection. Reconnect to search the live catalogue.'
+                      : 'Search is unavailable right now. Check your connection and try again.'}
+                    retry={() => void results.refetch()}
+                  />
                 ) : (
-                  <Empty icon="search-outline" title="No matches found" subtitle="Try another title, actor, or one of the trending searches." />
+                  <Empty icon="search-outline" title="No matches found" subtitle="Try a different title, actor, or spelling." />
                 )}
+                {offline && resultItems.length ? (
+                  <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 10 }}>
+                    Showing saved results. Reconnect to refresh.
+                  </Text>
+                ) : null}
               </>
             ) : (
-              <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 2 }}>Keep typing to search the catalogue.</Text>
+              <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 2 }}>Keep typing to search the live catalogue.</Text>
             )}
           </View>
         )}

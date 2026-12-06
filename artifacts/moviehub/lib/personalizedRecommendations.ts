@@ -1,5 +1,6 @@
 import { GENRES } from './catalog';
 import type { Movie } from './providers';
+export { filterPersonalizedMovies, rankRecentSearchMovies } from './searchRecommendationCore';
 
 function metadataValues(value: unknown): string[] {
   if (typeof value === 'string') return [value];

@@ -22,6 +22,7 @@ import { AuthProvider } from '@/lib/AuthContext';
 import { UserPreferencesProvider } from '@/lib/UserPreferences';
 import { SportsMatchAlertsProvider } from '@/lib/SportsMatchAlerts';
 import { WatchHistoryProvider } from '@/lib/WatchHistory';
+import { SearchHistoryProvider } from '@/lib/SearchHistory';
 import { HiddenRecommendationsProvider } from '@/lib/HiddenRecommendations';
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
@@ -144,13 +145,15 @@ export default function RootLayout() {
           <UserPreferencesProvider>
             <SportsMatchAlertsProvider>
               <WatchHistoryProvider>
-                <HiddenRecommendationsProvider>
-                  <FavoritesProvider><DownloadsProvider>
-                    <GestureHandlerRootView style={{ flex: 1 }}>
-                      <KeyboardProvider><RootLayoutNav /></KeyboardProvider>
-                    </GestureHandlerRootView>
-                  </DownloadsProvider></FavoritesProvider>
-                </HiddenRecommendationsProvider>
+                <SearchHistoryProvider>
+                  <HiddenRecommendationsProvider>
+                    <FavoritesProvider><DownloadsProvider>
+                      <GestureHandlerRootView style={{ flex: 1 }}>
+                        <KeyboardProvider><RootLayoutNav /></KeyboardProvider>
+                      </GestureHandlerRootView>
+                    </DownloadsProvider></FavoritesProvider>
+                  </HiddenRecommendationsProvider>
+                </SearchHistoryProvider>
               </WatchHistoryProvider>
             </SportsMatchAlertsProvider>
           </UserPreferencesProvider>

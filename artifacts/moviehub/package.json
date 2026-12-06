@@ -12,6 +12,7 @@
     "test:android-downloads": "node scripts/test-android-downloads.mjs",
     "test:download-recovery": "node scripts/test-download-recovery.mjs",
     "test:download-episodes": "node scripts/test-download-episode-navigation.mjs",
+    "test:search-history": "node --experimental-strip-types scripts/test-search-history.mjs",
     "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:pluto": "node scripts/test-pluto-flow.mjs",
     "test:retired-live-tv": "node scripts/test-retired-live-tv-navigation.mjs",
