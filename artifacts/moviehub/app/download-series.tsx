@@ -24,7 +24,8 @@ import { findPreferredSubtitle, getSubtitleMediaKey } from '@/lib/subtitles';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { episodeBelongsToSeries, getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
-import { createViewDownloadsAction } from '@/lib/downloadNavigation';
+import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
+import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
 
 const bytesLabel = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
   : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(0)} MB`
@@ -52,6 +53,7 @@ export default function DownloadSeriesScreen() {
   const [actionError, setActionError] = useState('');
   const [downloadNotice, setDownloadNotice] = useState('');
   const [downloadProgress, setDownloadProgress] = useState<{ current: number; total: number } | null>(null);
+  const [downloadStarted, setDownloadStarted] = useState<DownloadStartedSummary | null>(null);
   const episodes = useMemo(() => sortEpisodesNumerically(items.filter((item) => {
     return episodeBelongsToSeries(item, seriesKey, seriesTitle);
   })), [items, seriesKey, seriesTitle]);
@@ -240,6 +242,7 @@ export default function DownloadSeriesScreen() {
     setActionLoading('download');
     setActionError('');
     setDownloadNotice('');
+    setDownloadStarted(null);
     setDownloadProgress({ current: 0, total: episodeNumbers.length });
     const selectedResolution = normalizeDownloadResolution(selectedStream.quality);
     let queued = 0;
@@ -335,11 +338,14 @@ export default function DownloadSeriesScreen() {
           ? ` ${subtitlesUnavailable} preferred subtitle track${subtitlesUnavailable === 1 ? ' was' : 's were'} unavailable or could not be saved.`
           : '';
         setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.${subtitleNotice}${unavailableNotice}`);
-        Alert.alert(
-          'Downloads started',
-          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${failed ? ` ${failed} could not be started for the selected audio and resolution.` : ''}${subtitleNotice}${unavailableNotice}`,
-          [createViewDownloadsAction((route) => router.push(route as never))],
-        );
+        const failedNotice = failed
+          ? `${failed} episode${failed === 1 ? ' was' : 's were'} not started for the selected audio and resolution.`
+          : '';
+        setDownloadStarted({
+          itemCount: queued,
+          itemKind: 'episode',
+          details: [failedNotice, subtitleNotice.trim(), unavailableNotice.trim()].filter(Boolean).join(' ') || undefined,
+        });
         setSelectedDownloadEpisodes([]);
       }
       if (failed) {
@@ -602,6 +608,11 @@ export default function DownloadSeriesScreen() {
         onCancel={(item) => void cancel(item.id)}
         onShare={(item) => void shareEpisode(item)}
         onSave={(item) => void saveEpisodeToLibrary(item)}
+      />
+      <DownloadStartedSheet
+        summary={downloadStarted}
+        onClose={() => setDownloadStarted(null)}
+        onViewDownloads={() => router.push(DOWNLOADING_TAB_ROUTE as never)}
       />
     </View>
   );

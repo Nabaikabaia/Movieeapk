@@ -60,6 +60,8 @@ import {
 import { NabeesOrbitMark } from '@/lib/ui';
 import { MOVIEBOX_STREAM_HEADERS } from '@/lib/config';
 import { RotateToLandscapeButton, SwipeFeedbackOverlay } from '@/components/PlayerEnhancementOverlays';
+import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
+import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
 import { getDownloadAudioLabel, getDownloadAudioVariantKey, normalizeDownloadResolution } from '@/lib/downloadVariants';
 import { useUserPreferences } from '@/lib/UserPreferences';
 
@@ -142,6 +144,7 @@ export default function Player() {
   const mediaKind = String(params.kind || '').toLowerCase();
   const isLive = params.live === '1' || !!params.channelId || ['live', 'sports', 'pluto'].includes(mediaKind);
   const isSportsLive = mediaKind === 'sports';
+  const isSportsContent = mediaKind === 'sports' || mediaKind.startsWith('sports-');
   const routeSources = parsePlayerSources(params.sources);
   const title = String(params.title || 'Now playing');
   const { items: downloadItems, start, updatePlaybackProgress } = useDownloads();
@@ -179,6 +182,7 @@ export default function Player() {
   const [brightnessAvailable, setBrightnessAvailable] = useState(false);
   const [swipeFeedback, setSwipeFeedback] = useState<'brightness' | 'volume' | null>(null);
   const [playerNotice, setPlayerNotice] = useState('');
+  const [downloadStarted, setDownloadStarted] = useState<DownloadStartedSummary | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [controlsLocked, setControlsLocked] = useState(false);
@@ -993,7 +997,7 @@ export default function Player() {
     }
   };
   const downloadCurrentVideo = async () => {
-    if (!url || isLocal || isPartialDownload) return;
+    if (!url || isLocal || isPartialDownload || isSportsContent) return;
     const sourceStream = sourceQuery.data?.find((stream) => stream.url === url)
       || sourceQuery.data?.find((stream) => String(stream.quality) === selectedQuality)
       || sourceQuery.data?.[0];
@@ -1028,7 +1032,7 @@ export default function Player() {
     try {
       const started = await start(`${baseTitle}${audioSuffix} · ${selectedQuality || sourceStream?.quality || 'Auto'}`, url, metadata, sourceStream?.headers);
       if (!started) return;
-      let notice = 'The video is downloading. Track progress in Downloads.';
+      let subtitleDetails = '';
       if (preferences.preferredSubtitleLanguage && sourceStream) {
         try {
           let subtitleTracks = sourceStream.subtitles || [];
@@ -1055,16 +1059,19 @@ export default function Player() {
               code: preferred.code,
               sourceUrl: preferred.url,
             });
-            notice += ` ${preferred.language} subtitles were saved for offline playback.`;
+            subtitleDetails = `${preferred.language} subtitles were saved for offline playback.`;
           } else {
-            notice += ` No ${preferences.preferredSubtitleLanguage} subtitle track was provided.`;
+            subtitleDetails = `No ${preferences.preferredSubtitleLanguage} subtitle track was provided.`;
           }
         } catch {
-          notice += ' The preferred subtitle could not be saved.';
+          subtitleDetails = 'The preferred subtitle could not be saved.';
         }
       }
-      setPlayerNotice(notice);
-      Alert.alert('Download started', notice);
+      setDownloadStarted({
+        itemCount: 1,
+        itemKind: isSeriesDownload ? 'episode' : 'movie',
+        details: subtitleDetails || undefined,
+      });
     } catch (error) {
       setPlayerNotice(userSafeErrorMessage(error, 'The video download could not be started.'));
     }
@@ -1093,7 +1100,6 @@ export default function Player() {
           contentFit="contain"
           surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
           nativeControls={false}
-          fullscreenOptions={{ enable: true, orientation: 'default', keepFullscreenOnPiPStop: 'autoEnter' }}
           allowsPictureInPicture={pipSupported}
           startsPictureInPictureAutomatically={pipSupported}
           onPictureInPictureStart={() => {
@@ -1178,7 +1184,7 @@ export default function Player() {
               <Text numberOfLines={1} style={styles.title}>{title}</Text>
               <Text numberOfLines={1} style={styles.subtitle}>{partialStatus}</Text>
             </View>
-            {orientationSupported && (!isLandscape || landscapeLocked) ? (
+            {orientationSupported && !isLandscape ? (
               <RotateToLandscapeButton
                 isPortrait={!isLandscape}
                 isLandscapeLocked={landscapeLocked}
@@ -1600,7 +1606,7 @@ export default function Player() {
               </View>
             )}
             <View style={styles.quickActionRow}>
-              {!isLocal && !isPartialDownload && !!url ? (
+              {!isLocal && !isPartialDownload && !isSportsContent && !!url ? (
                 <Pressable
                   onPress={() => void downloadCurrentVideo()}
                   accessibilityLabel="Download this video"
@@ -1623,8 +1629,13 @@ export default function Player() {
                 <Pressable onPress={() => { setControlsLocked(true); setControlsVisible(false); }} accessibilityLabel="Lock player controls" testID="player-lock" style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}>
                   <Ionicons name="lock-closed-outline" size={17} color="#fff" />
                 </Pressable>
-                <Pressable onPress={() => void videoViewRef.current?.enterFullscreen()} accessibilityLabel="Enter fullscreen" style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}>
-                  <Ionicons name="scan-outline" size={18} color="#fff" />
+                <Pressable
+                  onPress={() => void (landscapeLocked ? restorePlayerOrientation() : rotateToLandscape())}
+                  accessibilityLabel={landscapeLocked ? 'Exit fullscreen' : 'Enter fullscreen in Moviehub'}
+                  testID="player-custom-fullscreen"
+                  style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+                >
+                  <Ionicons name={landscapeLocked ? 'contract-outline' : 'scan-outline'} size={18} color="#fff" />
                 </Pressable>
               </View>
             </View>
@@ -1704,6 +1715,11 @@ export default function Player() {
           <Text style={[styles.captionText, { color: subtitleColor, fontSize: subtitleFontSize, lineHeight: subtitleFontSize + 7 }]}>{activeCaption}</Text>
         </View>
       ) : null}
+      <DownloadStartedSheet
+        summary={downloadStarted}
+        onClose={() => setDownloadStarted(null)}
+        onViewDownloads={() => router.push(DOWNLOADING_TAB_ROUTE as never)}
+      />
     </View>
   );
 }

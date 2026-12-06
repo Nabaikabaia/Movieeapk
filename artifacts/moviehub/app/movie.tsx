@@ -42,7 +42,8 @@ import { findPreferredSubtitle, getSubtitleMediaKey } from '@/lib/subtitles';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
 import { Loading, Problem, Rail } from '@/lib/ui';
-import { createViewDownloadsAction } from '@/lib/downloadNavigation';
+import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
+import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
 
 export default function MovieDetails() {
   const colors = useColors();
@@ -61,6 +62,7 @@ export default function MovieDetails() {
   const [selectedDownloadEpisodes, setSelectedDownloadEpisodes] = useState<number[]>([]);
   const [downloadProgress, setDownloadProgress] = useState<{ current: number; total: number } | null>(null);
   const [downloadNotice, setDownloadNotice] = useState('');
+  const [downloadStarted, setDownloadStarted] = useState<DownloadStartedSummary | null>(null);
   const [actionLoading, setActionLoading] = useState<'play' | 'download' | null>(null);
   const [actionError, setActionError] = useState('');
   const detailsQuery = useQuery({
@@ -384,6 +386,7 @@ export default function MovieDetails() {
     setActionLoading('download');
     setActionError('');
     setDownloadNotice('');
+    setDownloadStarted(null);
     try {
       if (!(await canStartDownload())) throw new Error('Your download network setting is blocking this connection.');
       const stream = await refreshSelectedStream();
@@ -438,10 +441,12 @@ export default function MovieDetails() {
         }
       }
       setDownloadNotice(message);
-      Alert.alert('Download started', message, [
-        { text: 'Keep browsing', style: 'cancel' },
-        createViewDownloadsAction((route) => router.push(route as never)),
-      ]);
+      const subtitleDetails = message.replace(/^The (?:episode|movie) is downloading\.\s*/, '').trim();
+      setDownloadStarted({
+        itemCount: 1,
+        itemKind: isSeries ? 'episode' : 'movie',
+        details: subtitleDetails || undefined,
+      });
     } catch (error) {
       setActionError(userSafeErrorMessage(error, 'Could not prepare this download. Check your connection and try again.'));
     } finally {
@@ -462,6 +467,7 @@ export default function MovieDetails() {
     setActionLoading('download');
     setActionError('');
     setDownloadNotice('');
+    setDownloadStarted(null);
     setDownloadProgress({ current: 0, total: episodeNumbers.length });
     const failedEpisodes: number[] = [];
     let queued = 0;
@@ -547,14 +553,14 @@ export default function MovieDetails() {
           ? ` ${subtitlesUnavailable} preferred subtitle track${subtitlesUnavailable === 1 ? ' was' : 's were'} unavailable or could not be saved.`
           : '';
         setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.${subtitleNotice}${unavailableNotice}`);
-        Alert.alert(
-          'Downloads started',
-          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${subtitleNotice}${unavailableNotice}`,
-          [
-            { text: 'Keep browsing', style: 'cancel' },
-            createViewDownloadsAction((route) => router.push(route as never)),
-          ],
-        );
+        const failedNotice = failedEpisodes.length
+          ? `${failedEpisodes.length} selected episode${failedEpisodes.length === 1 ? ' was' : 's were'} not started.`
+          : '';
+        setDownloadStarted({
+          itemCount: queued,
+          itemKind: 'episode',
+          details: [failedNotice, subtitleNotice.trim(), unavailableNotice.trim()].filter(Boolean).join(' ') || undefined,
+        });
       }
       if (failedEpisodes.length) {
         setActionError(`${failedEpisodes.length} selected episode${failedEpisodes.length === 1 ? '' : 's'} had no source for the selected audio and resolution.`);
@@ -609,6 +615,7 @@ export default function MovieDetails() {
   const playSelected = () => { void openPlayer(selectedStream); };
 
   return (
+    <>
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
       contentContainerStyle={{ paddingBottom: 116 }}
@@ -830,5 +837,11 @@ export default function MovieDetails() {
         </View>
       ) : null}
     </ScrollView>
+    <DownloadStartedSheet
+      summary={downloadStarted}
+      onClose={() => setDownloadStarted(null)}
+      onViewDownloads={() => router.push(DOWNLOADING_TAB_ROUTE as never)}
+    />
+    </>
   );
 }
