@@ -1,0 +1,16 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "ygHRVpzEOxoQg33GNB_Hq"
+uri = "file://generated-artifacts/subtitle-player-preview.jpg"
+type = "image"
+title = "Subtitle playback preview"
+description = "Moviehub’s custom player displaying a subtitle over a QA video clip."
+logical_id = "73eca1dc-4d92-422a-b442-3e92c2e6d686"
+content_hash = "sha256:a6f86863ebbc42baf8fb66a7c5a2f6d7b80da434250fec2dc8f8d0774da02366"
+size = 25199
+mtime_ms = 1796585787431
+storage_uri = "gcs://replit-rams-assets-picard/rams/assets/repl:022766f8-3387-493f-9b57-d33f9c5b41b6/73eca1dc-4d92-422a-b442-3e92c2e6d686/e6a13bb3-6199-408e-b71a-1ae051cd2b8a"
+storage_version_token = "1796586080798755"
+content_type = "image/jpeg"
