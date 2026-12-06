@@ -7,6 +7,15 @@ import { Alert, Platform } from 'react-native';
 import { useUserPreferences } from './UserPreferences';
 import { createDownloadNotificationManager, type DownloadNotificationApi } from './downloadNotifications';
 import {
+  cancelForegroundDownload,
+  getForegroundDownloadStates,
+  mergeForegroundDownloadState,
+  pauseForegroundDownload,
+  startForegroundDownload,
+  subscribeToForegroundDownloads,
+  type NativeDownloadTransfer,
+} from './downloadForeground';
+import {
   checkByteRangeSupport,
   getDownloadNetworkCondition,
   getDownloadPauseMessage,
@@ -138,6 +147,8 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
          }
        }catch{}
        if(!alive)return;
+       const nativeStates=Platform.OS==='android'?await getForegroundDownloadStates().catch(()=>[]):[];
+       const nativeById=new Map(nativeStates.map((transfer:NativeDownloadTransfer)=>[transfer.id,transfer]));
        const restored=await Promise.all(rows.map(async(row)=>{
          let fileBytes=0;
          if(Platform.OS==='android'&&(row.state==='downloading'||row.state==='paused')){
@@ -146,12 +157,18 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
              if(file.exists&&typeof file.size==='number')fileBytes=file.size;
            }catch{}
          }
-         const item=restoreDownloadCheckpoint(row,Platform.OS,fileBytes) as DownloadItem;
-          item.error=row.error
-            ?userSafeErrorMessage(row.error,'Download failed. Try again.')
-            :item.resumeUnsupported
-              ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
-              :undefined;
+         let item=restoreDownloadCheckpoint(row,Platform.OS,fileBytes) as DownloadItem;
+         const nativeState=nativeById.get(row.id);
+         if(nativeState)item=mergeForegroundDownloadState(item,nativeState);
+          item.error=nativeState
+            ?nativeState.error?userSafeErrorMessage(nativeState.error,'Download stopped. Try again.'):undefined
+            :row.error
+              ?userSafeErrorMessage(row.error,'Download failed. Try again.')
+              :item.error
+                ?userSafeErrorMessage(item.error,'Download paused. Resume it to continue.')
+                :item.resumeUnsupported
+                  ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
+                  :undefined;
          return item;
        }));
        if(!alive)return;
@@ -167,6 +184,25 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       }catch{return fallback;}
     },[]);
     const runTransfer=useCallback(async(item:DownloadItem,resumeData:string|undefined,mode:'start'|'resume')=>{
+      if(Platform.OS==='android'){
+        try{
+          await startForegroundDownload({
+            id:item.id,
+            title:item.title,
+            url:item.sourceUrl,
+            uri:item.uri,
+            headers:item.requestHeaders,
+            networkConstraint:preferences.downloadNetwork,
+          });
+        }catch(error){
+          await replace(item.id,current=>({
+            ...current,
+            state:'error',
+            error:userSafeErrorMessage(error,'Could not start the Android background download.'),
+          })).catch(()=>undefined);
+        }
+        return;
+      }
       let task:FS.DownloadResumable;
       task=FS.createDownloadResumable(item.sourceUrl,item.uri,{headers:item.requestHeaders},progress=>{
         const current=itemsRef.current.find(candidate=>candidate.id===item.id);
@@ -210,7 +246,6 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
             if(!savedResumeData)savedResumeData=(await task.pauseAsync())?.resumeData;
           }catch{}
           const bytes=await readPartialBytes(item.uri,current.bytes);
-          if(Platform.OS==='android'&&bytes>0)savedResumeData=String(bytes);
           const network=await Network.getNetworkStateAsync().catch(()=>null);
           const networkDown=getDownloadNetworkCondition(network,preferences.downloadNetwork)==='offline'
             ||current.pauseReason==='network';
@@ -233,6 +268,20 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         void clearProgressNotification(item.id);
       }
     },[clearProgressNotification,notifyComplete,notifyProgress,preferences.downloadNetwork,readPartialBytes,replace]);
+    useEffect(()=>{
+      if(Platform.OS!=='android')return;
+      const subscription=subscribeToForegroundDownloads(transfer=>{
+        const current=itemsRef.current.find(candidate=>candidate.id===transfer.id);
+        if(!current)return;
+        const next=mergeForegroundDownloadState(current,transfer) as DownloadItem;
+        next.error=transfer.error
+          ?userSafeErrorMessage(transfer.error,'Download stopped. Try again.')
+          :undefined;
+        void replace(transfer.id,()=>next).catch(()=>undefined);
+        if(transfer.state==='complete')void notifyComplete(current.title,current.id);
+      });
+      return()=>subscription.remove();
+    },[notifyComplete,replace]);
     const start=useCallback(async(title:string,url:string,metadata?:DownloadMetadata,requestHeaders?:Record<string,string>)=>{
       if(Platform.OS==='web'){Alert.alert('Use an Android device','Downloads are available in the Android app.');return false;}
       if(!url){Alert.alert('No download link','This provider did not supply a downloadable video file.');return false;}
@@ -284,6 +333,10 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       if(!item||item.state!=='downloading')return;
       pausing.current.add(id);
       try{
+        if(Platform.OS==='android'){
+          await pauseForegroundDownload(id,reason);
+          return;
+        }
         const task=tasks.current.get(id);
         let resumeData=task?.savable().resumeData||item.resumeData;
         try{
@@ -292,7 +345,6 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         }catch{}
         tasks.current.delete(id);
         const bytes=await readPartialBytes(item.uri,item.bytes);
-        if(Platform.OS==='android'&&bytes>0)resumeData=String(bytes);
         const resumeUnsupported=bytes>0&&!resumeData;
         const error=resumeUnsupported
           ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
@@ -401,25 +453,31 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         for(const item of items)if(shouldAutoResumeDownload(item))void resume(item.id);
       }
     },[items,networkState,pause,preferences.downloadNetwork,preferencesReady,replace,resume]);
-   const remove=useCallback(async(id:string)=>{
+    const remove=useCallback(async(id:string)=>{
+     const item=itemsRef.current.find(candidate=>candidate.id===id);
+     const nativeHandled=Platform.OS==='android'
+       ?await cancelForegroundDownload(id,item?.localUri||item?.uri).catch(()=>false)
+       :false;
      const task=tasks.current.get(id);
      if(task){try{await task.cancelAsync();}catch{}tasks.current.delete(id);}
      pausing.current.delete(id);
      resuming.current.delete(id);
      void clearProgressNotification(id);
-     const item=itemsRef.current.find(candidate=>candidate.id===id);
-     if(item)try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
+     if(item&&(!nativeHandled||Platform.OS!=='android'))try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
      await commitItems(itemsRef.current.filter(candidate=>candidate.id!==id));
    },[clearProgressNotification,commitItems]);
   const removeAll=useCallback(()=>Alert.alert('Delete all downloads?','This permanently removes every downloaded video from this app.',[{text:'Cancel',style:'cancel'},{text:'Delete all',style:'destructive',onPress:()=>{void Promise.all(items.map(i=>remove(i.id)));}}]),[items,remove]);
     const cancel=useCallback(async(id:string)=>{
+      const item=itemsRef.current.find(candidate=>candidate.id===id);
+      const nativeHandled=Platform.OS==='android'
+        ?await cancelForegroundDownload(id,item?.localUri||item?.uri).catch(()=>false)
+        :false;
       const task=tasks.current.get(id);
       if(task){
         try{await task.cancelAsync();}catch{}
         tasks.current.delete(id);
       }
-      const item=itemsRef.current.find(candidate=>candidate.id===id);
-      if(item)try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
+      if(item&&(!nativeHandled||Platform.OS!=='android'))try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
       pausing.current.delete(id);
       resuming.current.delete(id);
       void clearProgressNotification(id);

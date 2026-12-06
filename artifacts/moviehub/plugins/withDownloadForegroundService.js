@@ -1,0 +1,79 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  withAndroidManifest,
+  withDangerousMod,
+  withMainApplication,
+} = require('@expo/config-plugins');
+
+const nativePackagePath = path.join(
+  'online',
+  'nabees',
+  'moviehub',
+);
+const nativeFiles = [
+  'DownloadTransferStore.kt',
+  'DownloadForegroundModule.kt',
+  'DownloadForegroundService.kt',
+];
+
+function withDownloadForegroundService(config) {
+  config = withAndroidManifest(config, (mod) => {
+    const manifest = mod.modResults.manifest;
+    const permissions = manifest['uses-permission'] || [];
+    for (const name of [
+      'android.permission.ACCESS_NETWORK_STATE',
+      'android.permission.FOREGROUND_SERVICE',
+      'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+    ]) {
+      if (!permissions.some((permission) => permission.$?.['android:name'] === name)) {
+        permissions.push({ $: { 'android:name': name } });
+      }
+    }
+    manifest['uses-permission'] = permissions;
+
+    const application = manifest.application?.[0];
+    if (!application) throw new Error('Moviehub Android manifest has no application element.');
+    application.service = application.service || [];
+    if (!application.service.some((service) => service.$?.['android:name'] === '.DownloadForegroundService')) {
+      application.service.push({
+        $: {
+          'android:name': '.DownloadForegroundService',
+          'android:exported': 'false',
+          'android:foregroundServiceType': 'dataSync',
+        },
+      });
+    }
+    return mod;
+  });
+
+  config = withMainApplication(config, (mod) => {
+    const source = mod.modResults.contents;
+    const marker = 'PackageList(this).packages.apply {';
+    if (!source.includes('add(DownloadForegroundPackage())')) {
+      if (!source.includes(marker)) throw new Error('Could not register Moviehub background downloads in MainApplication.');
+      mod.modResults.contents = source.replace(marker, `${marker}\n          add(DownloadForegroundPackage())`);
+    }
+    return mod;
+  });
+
+  config = withDangerousMod(config, [
+    'android',
+    async (mod) => {
+      const projectRoot = mod.modRequest.projectRoot;
+      const sourceRoot = path.join(projectRoot, 'modules', 'download-foreground', 'android', 'src', 'main', 'java', nativePackagePath);
+      const destinationRoot = path.join(projectRoot, 'android', 'app', 'src', 'main', 'java', nativePackagePath);
+      fs.mkdirSync(destinationRoot, { recursive: true });
+      for (const file of nativeFiles) {
+        const source = path.join(sourceRoot, file);
+        if (!fs.existsSync(source)) throw new Error(`Missing Moviehub background download source: ${file}`);
+        fs.copyFileSync(source, path.join(destinationRoot, file));
+      }
+      return mod;
+    },
+  ]);
+
+  return config;
+}
+
+module.exports = withDownloadForegroundService;

@@ -33,6 +33,7 @@ export default function DownloadsScreen() {
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const { items, pause, resume, retry, cancel, remove } = useDownloads();
   const [actionItem, setActionItem] = useState<DownloadItem | null>(null);
+  const [notificationsAllowed, setNotificationsAllowed] = useState(true);
   const requestedTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
   const [tab, setTab] = useState<'downloading' | 'downloaded'>(requestedTab === 'downloaded' ? 'downloaded' : 'downloading');
   const activeItems = useMemo(() => items.filter((item) => item.state !== 'complete'), [items]);
@@ -43,6 +44,17 @@ export default function DownloadsScreen() {
   useEffect(() => {
     if (requestedTab === 'downloaded' || requestedTab === 'downloading') setTab(requestedTab);
   }, [requestedTab]);
+
+  useEffect(() => {
+    let active = true;
+    if (Platform.OS !== 'android') return () => { active = false; };
+    void import('expo-notifications').then((notifications) => notifications.getPermissionsAsync()).then((permission) => {
+      if (active) setNotificationsAllowed(permission.granted);
+    }).catch(() => {
+      if (active) setNotificationsAllowed(false);
+    });
+    return () => { active = false; };
+  }, []);
 
   const openPlayer = (item: DownloadItem) => {
     const identity = getEpisodeIdentity(item);
@@ -253,6 +265,18 @@ export default function DownloadsScreen() {
           );
         })}
       </View>
+
+      {Platform.OS === 'android' && activeItems.some((item) => item.state === 'downloading') && !notificationsAllowed ? (
+        <View style={{ marginTop: 12, padding: 13, borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>Android notifications are off</Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 11, lineHeight: 16, marginTop: 4 }}>
+            Downloads can continue in the background, but Android may hide their progress and notification controls. Turn notifications on to see Pause and Cancel.
+          </Text>
+          <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" accessibilityLabel="Open notification settings" testID="open-download-notification-settings" style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
+            <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 11 }}>Open Android settings</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {currentCount === 0 ? (
         <View style={{ marginTop: 19, paddingHorizontal: 22, paddingVertical: 29, borderRadius: 22, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, alignItems: 'center' }}>

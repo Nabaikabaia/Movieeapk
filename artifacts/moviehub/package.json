@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:updates": "node scripts/test-android-release.mjs",
     "test:android-downloads": "node scripts/test-android-downloads.mjs",
+    "test:download-background": "node scripts/test-download-background.mjs",
     "test:download-recovery": "node scripts/test-download-recovery.mjs",
     "test:download-episodes": "node scripts/test-download-episode-navigation.mjs",
     "test:search-history": "node --experimental-strip-types scripts/test-search-history.mjs",

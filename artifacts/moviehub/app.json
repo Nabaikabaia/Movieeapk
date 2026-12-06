@@ -18,7 +18,10 @@
       "versionCode": 1,
       "permissions": [
         "android.permission.READ_MEDIA_VIDEO",
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
       ]
     },
     "web": {
@@ -43,6 +46,7 @@
         "color": "#E41111",
         "defaultChannel": "downloads"
       }],
+      "./plugins/withDownloadForegroundService",
       ["expo-media-library", {
         "photosPermission": "Nabees Moviehub uses your selected video library to play local movies.",
         "savePhotosPermission": "Nabees Moviehub saves completed downloads to your video library when you choose.",
