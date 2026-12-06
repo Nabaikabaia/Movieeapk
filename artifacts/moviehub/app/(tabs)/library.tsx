@@ -51,8 +51,8 @@ function VideoPreview({uri,name,color,background,onPress}:{uri:string;name:strin
     accessibilityLabel={`Retry preview for ${name}`}
     testID="retry-video-preview"
     hitSlop={4}
-    style={{position:'absolute',top:4,right:4,width:23,height:23,borderRadius:12,backgroundColor:'rgba(0,0,0,0.78)',alignItems:'center',justifyContent:'center'}}
-   ><Ionicons name="refresh" size={13} color="white"/></Pressable>:null}
+    style={{position:'absolute',top:4,right:4,minWidth:48,height:23,paddingHorizontal:6,borderRadius:12,backgroundColor:'rgba(0,0,0,0.82)',flexDirection:'row',alignItems:'center',justifyContent:'center',gap:3}}
+   ><Ionicons name="refresh" size={11} color="white"/><Text style={{color:'white',fontSize:9,fontFamily:'Inter_600SemiBold'}}>Retry</Text></Pressable>:null}
   </View>;
 }
 

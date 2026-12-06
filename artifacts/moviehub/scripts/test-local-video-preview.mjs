@@ -85,6 +85,21 @@ try {
   assert.equal(await extractionFailureExtract('file:///unsupported.mp4'), null, 'thumbnail generation errors should not reject or remove a video');
   assert.ok(extractionFailurePlayer.calls.some(([name]) => name === 'release'), 'players should be released after generation errors');
 
+  const retryPlayers = [];
+  let retryPlayerCount = 0;
+  const retryExtract = createThumbnailExtractor(() => {
+    retryPlayerCount++;
+    const player = mockPlayer({
+      thumbnails: retryPlayerCount === 1 ? [] : [{ uri: 'file:///retry-thumbnail.jpg' }],
+    });
+    retryPlayers.push(player);
+    return player;
+  }, 'android');
+  assert.equal(await retryExtract('file:///retryable.mp4'), null, 'the first failed attempt should keep the no-preview fallback');
+  assert.deepEqual(await retryExtract('file:///retryable.mp4'), { uri: 'file:///retry-thumbnail.jpg' }, 'a later extraction attempt should return a recovered thumbnail');
+  assert.equal(retryPlayerCount, 2, 'retrying should create a fresh thumbnail extraction player');
+  assert.ok(retryPlayers.every((player) => player.calls.some(([name]) => name === 'release')), 'each retry player should be released');
+
   const stalledPlayer = mockPlayer({ initialStatus: 'loading' });
   const stalledExtract = createThumbnailExtractor(() => stalledPlayer, 'android', 5);
   assert.equal(await stalledExtract('file:///stalled.mp4'), null, 'a player that never becomes ready should time out to the fallback state');
@@ -150,6 +165,7 @@ try {
     'a failed or missing thumbnail should leave the visible film icon and No preview fallback',
   );
   assert.match(librarySource, /Retry preview for \$\{name\}/, 'a failed thumbnail should expose a preview retry action');
+  assert.match(librarySource, /<Text style=\{\{color:'white',fontSize:9,fontFamily:'Inter_600SemiBold'\}\}>Retry<\/Text>/, 'the retry action should have a visible text label');
   assert.match(librarySource, /setAttempt\(value=>value\+1\)/, 'retrying should request a new thumbnail extraction');
   assert.match(librarySource, /<VideoPreview[\s\S]*?onPress=\{\(\)=>open\(video\)\}/, 'the preview play button should open the selected local video');
   assert.match(librarySource, /<Pressable onPress=\{\(\)=>open\(video\)\} style=\{\{flex:1\}\}/, 'the local video row should remain playable independently of its thumbnail');
