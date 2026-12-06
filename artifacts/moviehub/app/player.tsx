@@ -141,6 +141,7 @@ export default function Player() {
   const initialUrl = String(params.url || '');
   const mediaKind = String(params.kind || '').toLowerCase();
   const isLive = params.live === '1' || !!params.channelId || ['live', 'sports', 'pluto'].includes(mediaKind);
+  const isSportsLive = mediaKind === 'sports';
   const routeSources = parsePlayerSources(params.sources);
   const title = String(params.title || 'Now playing');
   const { items: downloadItems, start, updatePlaybackProgress } = useDownloads();
@@ -233,6 +234,7 @@ export default function Player() {
   const durationRef = useRef(duration);
   const trackWidthRef = useRef(trackWidth);
   const isLiveRef = useRef(isLive);
+  const isSportsLiveRef = useRef(isSportsLive);
   const scrubTimeRef = useRef(scrubTime);
   const playerRef = useRef<any>(null);
   const seekStartRef = useRef(0);
@@ -252,6 +254,7 @@ export default function Player() {
   durationRef.current = duration;
   trackWidthRef.current = trackWidth;
   isLiveRef.current = isLive;
+  isSportsLiveRef.current = isSportsLive;
   scrubTimeRef.current = scrubTime;
   brightnessRef.current = brightness;
   volumeRef.current = volume;
@@ -493,7 +496,9 @@ export default function Player() {
           return;
         }
         setFailure(isLiveRef.current
-          ? 'This live channel could not be played. It may be offline; try again or choose another channel.'
+          ? isSportsLiveRef.current
+            ? 'This live match stream is unavailable right now. Return to Match Center to try another match.'
+            : 'This live channel could not be played. It may be offline; try again or choose another channel.'
           : userSafeErrorMessage(
             event.error?.message,
             'This video could not be played. Try another source or check your connection.',
@@ -1591,7 +1596,7 @@ export default function Player() {
               <View style={styles.liveRow}>
                 <View style={[styles.liveDot, { backgroundColor: colors.primary }]} />
                 <Text style={styles.liveLabel}>LIVE</Text>
-                <Text style={styles.liveCaption}>Playing live channel</Text>
+                <Text style={styles.liveCaption}>{isSportsLive ? 'Live match coverage' : 'Playing live channel'}</Text>
               </View>
             )}
             <View style={styles.quickActionRow}>
