@@ -142,12 +142,12 @@ export async function getHome() {
   ]);
   return { movies: movies.filter(x => x.subjectType === 1), series: series.filter(x => x.subjectType === 2), trending };
 }
-export async function findMoviesPage(term: string, page = 1, perPage = 30): Promise<MoviePage> {
-  const response = await safe(`${NABEES_API}/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyword: term, page, perPage, subjectType: 0 }) });
+export async function findMoviesPage(term: string, page = 1, perPage = 30, subjectType = 0): Promise<MoviePage> {
+  const response = await safe(`${NABEES_API}/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyword: term, page, perPage, subjectType }) });
   return moviePage(response.data ?? response, 'items', page);
 }
-export async function findMovies(term: string, page = 1, perPage = 30): Promise<Movie[]> {
-  return (await findMoviesPage(term, page, perPage)).items;
+export async function findMovies(term: string, page = 1, perPage = 30, subjectType = 0): Promise<Movie[]> {
+  return (await findMoviesPage(term, page, perPage, subjectType)).items;
 }
 export type StaffFilmographyPage = { items: Movie[]; hasMore: boolean; totalCount: number; currentPage: number };
 export async function getStaffFilmography(staffId: string, page = 1, perPage = 24): Promise<StaffFilmographyPage> {

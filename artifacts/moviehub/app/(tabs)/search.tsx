@@ -37,6 +37,7 @@ export default function Search() {
   } = useSearchHistory();
   const [text, setText] = useState('');
   const [term, setTerm] = useState('');
+  const [contentFilter, setContentFilter] = useState<'all' | 'movies' | 'series'>('all');
   const [internetAvailable, setInternetAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -65,10 +66,10 @@ export default function Search() {
   }, [text]);
 
   const results = useQuery({
-    queryKey: ['search-results', searchQueryKey(term)],
-    queryFn: () => findMovies(term),
+    queryKey: ['search-results', searchQueryKey(term), contentFilter],
+    queryFn: () => findMovies(term, 1, 30, contentFilter === 'all' ? 0 : contentFilter === 'movies' ? 1 : 2),
     enabled: term.length > 1,
-    staleTime: 300_000,
+    staleTime: 0,
     refetchOnMount: 'always',
     refetchOnReconnect: true,
   });
@@ -121,6 +122,12 @@ export default function Search() {
   const resultItems = suggestionsAreCurrent ? filteredResults : [];
   const waitingForCurrentTerm = showResults && !suggestionsAreCurrent;
   const recentSearches = searchHistory.slice(0, 8);
+  const filterLabel = contentFilter === 'all' ? 'titles' : contentFilter;
+  const filterOptions = [
+    { value: 'all' as const, label: 'All' },
+    { value: 'movies' as const, label: 'Movies' },
+    { value: 'series' as const, label: 'Series' },
+  ];
 
   return (
     <KeyboardAvoidingView
@@ -358,10 +365,48 @@ export default function Search() {
                   <View>
                     <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 15 }}>Results</Text>
                     <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 2 }}>
-                      {results.isFetching ? 'Refreshing live catalogue…' : resultItems.length ? `${resultItems.length} titles found` : 'Live catalogue search'}
+                      {results.isFetching ? `Searching live ${filterLabel}…` : resultItems.length ? `${resultItems.length} ${filterLabel} found` : `Live ${filterLabel} search`}
                     </Text>
                   </View>
                   {results.isFetching ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+                </View>
+                <View
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Filter search results by content type"
+                  style={{ flexDirection: 'row', gap: 8, marginBottom: 14 }}
+                >
+                  {filterOptions.map((option) => {
+                    const selected = contentFilter === option.value;
+                    return (
+                      <Pressable
+                        key={option.value}
+                        onPress={() => setContentFilter(option.value)}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={`${option.label}${selected ? ', selected' : ''}`}
+                        testID={`search-filter-${option.value}`}
+                        style={{
+                          minHeight: 36,
+                          minWidth: 66,
+                          paddingHorizontal: 15,
+                          borderRadius: 13,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: selected ? colors.primary : colors.card,
+                          borderWidth: 1,
+                          borderColor: selected ? colors.primary : colors.border,
+                        }}
+                      >
+                        <Text style={{
+                          color: selected ? colors.primaryForeground : colors.mutedForeground,
+                          fontFamily: selected ? 'Outfit_700Bold' : 'Outfit_500Medium',
+                          fontSize: 11,
+                        }}>
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
                 {resultItems.length ? (
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 14 }}>
@@ -369,7 +414,7 @@ export default function Search() {
                   </View>
                 ) : offline || results.isPaused ? (
                   <Problem
-                    message="No internet connection. Reconnect to search the live catalogue."
+                    message={`No internet connection. Reconnect to search live ${filterLabel}.`}
                     retry={() => void results.refetch()}
                   />
                 ) : waitingForCurrentTerm || results.isFetching ? (
@@ -381,12 +426,16 @@ export default function Search() {
                 ) : results.isError ? (
                   <Problem
                     message={offline
-                      ? 'No internet connection. Reconnect to search the live catalogue.'
-                      : 'Search is unavailable right now. Check your connection and try again.'}
+                      ? `No internet connection. Reconnect to search live ${filterLabel}.`
+                      : `Live ${filterLabel} search is unavailable right now. Check your connection and try again.`}
                     retry={() => void results.refetch()}
                   />
                 ) : (
-                  <Empty icon="search-outline" title="No matches found" subtitle="Try a different title, actor, or spelling." />
+                  <Empty
+                    icon="search-outline"
+                    title={`No ${filterLabel} found`}
+                    subtitle="Try a different title, actor, or spelling."
+                  />
                 )}
                 {offline && resultItems.length ? (
                   <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 10 }}>
