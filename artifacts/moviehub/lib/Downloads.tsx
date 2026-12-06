@@ -13,15 +13,23 @@ import {
   restoreDownloadCheckpoint,
   shouldAutoResumeDownload,
 } from './downloadRecovery';
+import { findMatchingDownloadVariant } from './downloadVariants';
 import { userSafeErrorMessage } from './userErrors';
 
 export type DownloadMetadata = {
   seriesKey?: string;
   seriesTitle?: string;
+  seriesDetailPath?: string;
   posterUrl?: string;
   season?: number;
   episode?: number;
   episodeTitle?: string;
+  sourceSubjectId?: string;
+  sourceDetailPath?: string;
+  baseTitle?: string;
+  audioVariantKey?: string;
+  audioLabel?: string;
+  resolution?: string;
 };
 export type DownloadItem = DownloadMetadata & {
   id: string;
@@ -229,6 +237,28 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       if(Platform.OS==='web'){Alert.alert('Use an Android device','Downloads are available in the Android app.');return false;}
       if(!url){Alert.alert('No download link','This provider did not supply a downloadable video file.');return false;}
       if(/\.m3u8(?:$|\?)/i.test(url)){Alert.alert('Live streams cannot be saved as movie files','This provider supplies an HLS playlist, not a direct downloadable video file.');return false;}
+      if(metadata?.sourceSubjectId&&metadata.baseTitle&&metadata.audioVariantKey&&metadata.resolution){
+        const duplicate=findMatchingDownloadVariant(itemsRef.current,{
+          kind:metadata.seriesKey&&typeof metadata.season==='number'&&typeof metadata.episode==='number'?'episode':'movie',
+          sourceSubjectId:metadata.sourceSubjectId,
+          sourceDetailPath:metadata.sourceDetailPath,
+          seriesKey:metadata.seriesKey,
+          seriesTitle:metadata.seriesTitle,
+          season:metadata.season,
+          episode:metadata.episode,
+          baseTitle:metadata.baseTitle,
+          audioVariantKey:metadata.audioVariantKey,
+          audioLabel:metadata.audioLabel||'Auto',
+          resolution:metadata.resolution,
+        });
+        if(duplicate){
+          Alert.alert(
+            duplicate.state==='complete'?'Already downloaded':'Already in Downloads',
+            `This exact audio and resolution for ${metadata.baseTitle} is already saved or downloading.`,
+          );
+          return false;
+        }
+      }
       if(!(await canDownloadNow()))return false;
       const id=Date.now().toString()+Math.random().toString(36).slice(2,8);
       const file=(title.replace(/[^a-z0-9]+/gi,'-').slice(0,50)||'Movie')+'-'+id+'.mp4';

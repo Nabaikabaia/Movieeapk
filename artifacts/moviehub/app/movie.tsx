@@ -27,64 +27,20 @@ import Animated, {
 import { useColors } from '@/hooks/useColors';
 import { AudioOption, getDetails, getRecommendations, getStreams, getSubtitles, isAdultContent, Movie, Stream } from '@/lib/providers';
 import { userSafeErrorMessage } from '@/lib/userErrors';
-import { PlaybackOptionsPanel, PlaybackSeason } from '@/components/PlaybackOptionsPanel';
+import { PlaybackOptionsPanel } from '@/components/PlaybackOptionsPanel';
 import { useFavorites } from '@/lib/Favorites';
 import { useDownloads } from '@/lib/Downloads';
+import {
+  findMatchingDownloadVariant,
+  getDownloadAudioLabel,
+  getDownloadAudioVariantKey,
+  normalizeDownloadResolution,
+} from '@/lib/downloadVariants';
+import { buildPlaybackSeasons, loadEpisodeSizes } from '@/lib/playbackSeasons';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
 import { Loading, Problem, Rail } from '@/lib/ui';
 import { createViewDownloadsAction } from '@/lib/downloadNavigation';
-
-function buildPlaybackSeasons(input: any[]): PlaybackSeason[] {
-  return (Array.isArray(input) ? input : []).map((item: any, index: number) => {
-    const number = Number(item.se ?? item.season ?? index + 1) || index + 1;
-    const rawEpisodes = item.episodes || item.episodeList || item.eps || item.allEp;
-    const episodeRows = Array.isArray(rawEpisodes)
-      ? rawEpisodes
-      : typeof rawEpisodes === 'string'
-        ? rawEpisodes.split(/[|,;]/).map((entry) => entry.trim()).filter(Boolean)
-        : [];
-    const count = Math.min(60, Math.max(episodeRows.length, Number(item.maxEp || item.episodeCount || 0)));
-    const episodes = Array.from({ length: count }, (_, episodeIndex) => {
-      const source = episodeRows[episodeIndex];
-      const episodeNumber = typeof source === 'object'
-        ? Number(source.ep ?? source.episode ?? source.number ?? episodeIndex + 1)
-        : Number(String(source || '').match(/\d+/)?.[0] || episodeIndex + 1);
-      const title = typeof source === 'object'
-        ? String(source.title || source.name || source.episodeName || `Episode ${String(episodeNumber).padStart(2, '0')}`)
-        : `Episode ${String(episodeNumber).padStart(2, '0')}`;
-      return {
-        number: episodeNumber || episodeIndex + 1,
-        title,
-        summary: typeof source === 'object' ? String(source.description || source.summary || '') : '',
-        duration: typeof source === 'object' ? Number(source.duration) || undefined : undefined,
-      };
-    });
-    return { number, label: String(item.name || item.title || `Season ${number}`), episodes };
-  });
-}
-
-type EpisodeSourceSize = { quality: string; size: string; format: string };
-async function loadEpisodeSizes(
-  movie: Movie,
-  season: number,
-  episodes: PlaybackSeason['episodes'],
-): Promise<Record<number, EpisodeSourceSize[]>> {
-  const sizes: Record<number, EpisodeSourceSize[]> = {};
-  for (let offset = 0; offset < episodes.length; offset += 4) {
-    const batch = episodes.slice(offset, offset + 4);
-    const rows = await Promise.all(batch.map(async (item) => {
-      try {
-        const streams = await getStreams(movie, season, item.number);
-        return [item.number, streams.map(({ quality, size, format }) => ({ quality, size, format }))] as [number, EpisodeSourceSize[]];
-      } catch {
-        return [item.number, []] as [number, EpisodeSourceSize[]];
-      }
-    }));
-    rows.forEach(([episodeNumber, resources]) => { sizes[episodeNumber] = resources; });
-  }
-  return sizes;
-}
 
 export default function MovieDetails() {
   const colors = useColors();
@@ -145,7 +101,7 @@ export default function MovieDetails() {
   const trailerUrl = subject?.trailer?.videoAddress?.url;
   const trailerPlayer = useVideoPlayer(trailerUrl || null);
   const { items: favorites, toggle } = useFavorites();
-  const { start: startDownload, canStart: canStartDownload } = useDownloads();
+  const { items: downloadItems, start: startDownload, canStart: canStartDownload } = useDownloads();
   const { record: recordWatch } = useWatchHistory();
   const { preferences } = useUserPreferences();
   const isFavorite = favorites.some((item) => item.subjectId === subject?.subjectId);
@@ -201,6 +157,68 @@ export default function MovieDetails() {
   );
   const audioTracks = useMemo(() => [...audioDubs, ...embeddedAudioTracks], [audioDubs, embeddedAudioTracks]);
   const subtitles = selectedStream?.subtitles.length ? selectedStream.subtitles : subtitleQuery.data || [];
+  const selectedAudioVariantKey = getDownloadAudioVariantKey(selectedAudio, audioTracks);
+  const selectedAudioLabel = getDownloadAudioLabel(selectedAudio, audioTracks);
+  const existingMovieVariant = useMemo(() => {
+    if (isSeries || !subject || !playbackSubject || !selectedStream) return undefined;
+    return findMatchingDownloadVariant(downloadItems, {
+      kind: 'movie',
+      sourceSubjectId: String(playbackSubject.subjectId),
+      sourceDetailPath: String(playbackSubject.detailPath || detailPath),
+      baseTitle: title,
+      audioVariantKey: selectedAudioVariantKey,
+      audioLabel: selectedAudioLabel,
+      resolution: normalizeDownloadResolution(selectedStream.quality),
+    });
+  }, [
+    detailPath,
+    downloadItems,
+    isSeries,
+    playbackSubject,
+    selectedAudioLabel,
+    selectedAudioVariantKey,
+    selectedStream,
+    subject,
+    title,
+  ]);
+  const existingEpisodeVariants = useMemo(() => {
+    if (!isSeries || !subject || !playbackSubject || !selectedStream || !activeSeason) return {};
+    return Object.fromEntries(activeSeason.episodes.flatMap((item) => {
+      const baseTitle = `${title} S${season} E${item.number} · ${item.title}`;
+      const match = findMatchingDownloadVariant(downloadItems, {
+        kind: 'episode',
+        sourceSubjectId: String(playbackSubject.subjectId),
+        sourceDetailPath: String(playbackSubject.detailPath || detailPath),
+        seriesKey: String(subject.subjectId),
+        seriesTitle: title,
+        season,
+        episode: item.number,
+        baseTitle,
+        audioVariantKey: selectedAudioVariantKey,
+        audioLabel: selectedAudioLabel,
+        resolution: normalizeDownloadResolution(selectedStream.quality),
+      });
+      return match
+        ? [[item.number, {
+            state: match.state,
+            resolution: match.resolution || selectedStream.quality,
+            audioLabel: match.audioLabel || selectedAudioLabel,
+          }]]
+        : [];
+    }));
+  }, [
+    activeSeason,
+    detailPath,
+    downloadItems,
+    isSeries,
+    playbackSubject,
+    season,
+    selectedAudioLabel,
+    selectedAudioVariantKey,
+    selectedStream,
+    subject,
+    title,
+  ]);
 
   useEffect(() => {
     if (playbackSeasons.length && !playbackSeasons.some((item) => item.number === season)) {
@@ -252,6 +270,7 @@ export default function MovieDetails() {
   };
 
   const toggleDownloadEpisode = (episodeNumber: number) => {
+    if (existingEpisodeVariants[episodeNumber]) return;
     setSelectedDownloadEpisodes((current) => current.includes(episodeNumber)
       ? current.filter((number) => number !== episodeNumber)
       : [...current, episodeNumber].sort((a, b) => a - b));
@@ -260,7 +279,9 @@ export default function MovieDetails() {
   };
 
   const toggleSelectAllEpisodes = () => {
-    const availableEpisodes = activeSeason?.episodes.map((item) => item.number) || [];
+    const availableEpisodes = activeSeason?.episodes
+      .map((item) => item.number)
+      .filter((number) => !existingEpisodeVariants[number]) || [];
     const allSelected = availableEpisodes.length > 0
       && availableEpisodes.every((number) => selectedDownloadEpisodes.includes(number));
     setSelectedDownloadEpisodes(allSelected ? [] : availableEpisodes);
@@ -336,18 +357,22 @@ export default function MovieDetails() {
       const stream = await refreshSelectedStream();
       const downloadUrl = stream.downloadUrl || stream.proxyUrl || stream.url;
       if (!downloadUrl) throw new Error('This source does not provide a downloadable file.');
-      const suffix = isSeries ? ` S${season} E${episode}` : '';
-      const languageSuffix = selectedDub ? ` · ${selectedDub.language}` : '';
-      const started = await startDownload(`${title}${suffix}${languageSuffix} · ${stream.quality}p`, downloadUrl, isSeries
-        ? {
-            seriesKey: String(subject.subjectId),
-            seriesTitle: title,
-            posterUrl,
-            season,
-            episode,
-            episodeTitle: activeSeason?.episodes.find((item) => item.number === episode)?.title,
-          }
-        : { posterUrl }, stream.headers);
+      const audioSuffix = selectedAudioVariantKey === 'auto' ? '' : ` · ${selectedAudioLabel}`;
+      const started = await startDownload(
+        `${title}${audioSuffix} · ${stream.quality}p`,
+        downloadUrl,
+        {
+          posterUrl,
+          sourceSubjectId: String(playbackSubject?.subjectId || subject.subjectId),
+          sourceDetailPath: String(playbackSubject?.detailPath || detailPath),
+          seriesDetailPath: String(subject.detailPath || detailPath),
+          baseTitle: title,
+          audioVariantKey: selectedAudioVariantKey,
+          audioLabel: selectedAudioLabel,
+          resolution: normalizeDownloadResolution(stream.quality),
+        },
+        stream.headers,
+      );
       if (!started) return;
       const message = isSeries ? 'The episode is downloading.' : 'The movie is downloading.';
       setDownloadNotice(message);
@@ -363,8 +388,10 @@ export default function MovieDetails() {
   };
 
   const downloadEpisodes = async () => {
-    const episodeNumbers = [...new Set(selectedDownloadEpisodes)].sort((a, b) => a - b);
-    if (!subject || !playbackSubject || !episodeNumbers.length || actionLoading) return;
+    const episodeNumbers = [...new Set(selectedDownloadEpisodes)]
+      .filter((number) => !existingEpisodeVariants[number])
+      .sort((a, b) => a - b);
+    if (!subject || !playbackSubject || !selectedStream || !episodeNumbers.length || actionLoading) return;
     if (Platform.OS === 'web') {
       setActionError('Episode downloads are available in the Android app.');
       return;
@@ -375,8 +402,8 @@ export default function MovieDetails() {
     setDownloadNotice('');
     setDownloadProgress({ current: 0, total: episodeNumbers.length });
     const failedEpisodes: number[] = [];
-    const fallbackEpisodes: number[] = [];
     let queued = 0;
+    const selectedResolution = normalizeDownloadResolution(selectedStream.quality);
 
     try {
       if (!(await canStartDownload())) {
@@ -388,8 +415,9 @@ export default function MovieDetails() {
         const resolved = await Promise.all(batch.map(async (episodeNumber) => {
           try {
             const availableStreams = await getStreams(playbackSubject, sourceSeason, episodeNumber);
-            const stream = availableStreams.find((item) => item.quality === selectedStream?.quality)
-              || availableStreams[0];
+            const stream = availableStreams.find(
+              (item) => normalizeDownloadResolution(item.quality) === selectedResolution,
+            );
             return { episodeNumber, stream };
           } catch {
             return { episodeNumber, stream: undefined };
@@ -402,20 +430,25 @@ export default function MovieDetails() {
             failedEpisodes.push(episodeNumber);
             continue;
           }
-          if (selectedStream?.quality && stream.quality !== selectedStream.quality) {
-            fallbackEpisodes.push(episodeNumber);
-          }
           const episodeTitle = activeSeason?.episodes.find((item) => item.number === episodeNumber)?.title
             || `Episode ${String(episodeNumber).padStart(2, '0')}`;
-          const audioLabel = selectedDub ? ` · ${selectedDub.language}` : '';
-          const downloadTitle = `${title} S${season} E${episodeNumber} · ${episodeTitle}${audioLabel} · ${stream.quality}p`;
+          const audioSuffix = selectedAudioVariantKey === 'auto' ? '' : ` · ${selectedAudioLabel}`;
+          const baseTitle = `${title} S${season} E${episodeNumber} · ${episodeTitle}`;
+          const downloadTitle = `${baseTitle}${audioSuffix} · ${stream.quality}p`;
           const started = await startDownload(downloadTitle, downloadUrl, {
             seriesKey: String(subject.subjectId),
             seriesTitle: title,
+            seriesDetailPath: String(subject.detailPath || detailPath),
             posterUrl,
             season,
             episode: episodeNumber,
             episodeTitle,
+            sourceSubjectId: String(playbackSubject.subjectId),
+            sourceDetailPath: String(playbackSubject.detailPath || detailPath),
+            baseTitle,
+            audioVariantKey: selectedAudioVariantKey,
+            audioLabel: selectedAudioLabel,
+            resolution: normalizeDownloadResolution(stream.quality),
           }, stream.headers);
           if (started) queued += 1;
           else failedEpisodes.push(episodeNumber);
@@ -424,13 +457,10 @@ export default function MovieDetails() {
       }
 
       if (queued) {
-        const fallbackNotice = fallbackEpisodes.length
-          ? ` ${fallbackEpisodes.length} used another available resolution.`
-          : '';
-        setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.${fallbackNotice}`);
+        setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.`);
         Alert.alert(
           'Downloads started',
-          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${fallbackNotice}`,
+          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.`,
           [
             { text: 'Keep browsing', style: 'cancel' },
             createViewDownloadsAction((route) => router.push(route as never)),
@@ -438,7 +468,7 @@ export default function MovieDetails() {
         );
       }
       if (failedEpisodes.length) {
-        setActionError(`${failedEpisodes.length} selected episode${failedEpisodes.length === 1 ? '' : 's'} had no downloadable source.`);
+        setActionError(`${failedEpisodes.length} selected episode${failedEpisodes.length === 1 ? '' : 's'} had no source for the selected audio and resolution.`);
       }
     } catch (error) {
       setActionError(userSafeErrorMessage(error, 'Could not prepare the selected episode downloads. Check your connection and try again.'));
@@ -629,6 +659,8 @@ export default function MovieDetails() {
           subtitlesLoading={subtitleQuery.isFetching && !subtitles.length}
           onSubtitleChange={setSelectedSubtitle}
           selectedDownloadEpisodes={selectedDownloadEpisodes}
+          alreadyDownloadedEpisodes={existingEpisodeVariants}
+          downloadAlreadyExists={existingMovieVariant ? { state: existingMovieVariant.state } : undefined}
           onToggleDownloadEpisode={toggleDownloadEpisode}
           onSelectAllEpisodes={toggleSelectAllEpisodes}
           onDownloadEpisodes={() => { void downloadEpisodes(); }}

@@ -1,15 +1,27 @@
-import React, { useMemo, useState } from 'react';
-import { Alert, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Sharing from 'expo-sharing';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import DownloadActionSheet from '@/components/DownloadActionSheet';
+import { PlaybackOptionsPanel } from '@/components/PlaybackOptionsPanel';
+import type { AudioOption, Movie } from '@/lib/providers';
+import { findMovies, getDetails, getStreams } from '@/lib/providers';
+import { buildPlaybackSeasons, loadEpisodeSizes } from '@/lib/playbackSeasons';
+import {
+  findMatchingDownloadVariant,
+  getDownloadAudioLabel,
+  getDownloadAudioVariantKey,
+  normalizeDownloadResolution,
+} from '@/lib/downloadVariants';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { episodeBelongsToSeries, getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
+import { createViewDownloadsAction } from '@/lib/downloadNavigation';
 
 const bytesLabel = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
   : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(0)} MB`
@@ -19,12 +31,23 @@ export default function DownloadSeriesScreen() {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ seriesKey?: string | string[]; seriesTitle?: string | string[]; posterUrl?: string | string[] }>();
+  const params = useLocalSearchParams<{ seriesKey?: string | string[]; seriesTitle?: string | string[]; posterUrl?: string | string[]; detailPath?: string | string[] }>();
   const seriesKey = Array.isArray(params.seriesKey) ? params.seriesKey[0] : params.seriesKey;
   const seriesTitle = Array.isArray(params.seriesTitle) ? params.seriesTitle[0] : params.seriesTitle;
   const posterUrl = Array.isArray(params.posterUrl) ? params.posterUrl[0] : params.posterUrl;
-  const { items, pause, resume, retry, cancel, remove } = useDownloads();
+  const detailPath = Array.isArray(params.detailPath) ? params.detailPath[0] : params.detailPath;
+  const { items, pause, resume, retry, cancel, remove, start: startDownload, canStart } = useDownloads();
   const [actionItem, setActionItem] = useState<DownloadItem | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [season, setSeason] = useState(1);
+  const [episode, setEpisode] = useState(1);
+  const [selectedAudio, setSelectedAudio] = useState('auto');
+  const [selectedStreamId, setSelectedStreamId] = useState('');
+  const [selectedDownloadEpisodes, setSelectedDownloadEpisodes] = useState<number[]>([]);
+  const [actionLoading, setActionLoading] = useState<'download' | null>(null);
+  const [actionError, setActionError] = useState('');
+  const [downloadNotice, setDownloadNotice] = useState('');
+  const [downloadProgress, setDownloadProgress] = useState<{ current: number; total: number } | null>(null);
   const episodes = useMemo(() => sortEpisodesNumerically(items.filter((item) => {
     return episodeBelongsToSeries(item, seriesKey, seriesTitle);
   })), [items, seriesKey, seriesTitle]);
@@ -36,6 +59,265 @@ export default function DownloadSeriesScreen() {
     });
     return [...map.entries()].sort((a, b) => a[0] - b[0]);
   }, [episodes]);
+  const detailsQuery = useQuery({
+    queryKey: ['download-series-live-details', seriesKey, detailPath, seriesTitle],
+    queryFn: async () => {
+      const lookup = detailPath || (/^\d+$/.test(String(seriesKey || '')) ? String(seriesKey) : '');
+      if (lookup) return getDetails(lookup);
+      const matches = await findMovies(String(seriesTitle || ''), 1, 20);
+      const normalizedTitle = String(seriesTitle || '').trim().toLocaleLowerCase();
+      const match = matches.find((movie) => movie.subjectType === 2
+        && String(movie.title || '').trim().toLocaleLowerCase() === normalizedTitle);
+      if (!match?.detailPath) throw new Error('The live series details are not available.');
+      return getDetails(match.detailPath);
+    },
+    enabled: pickerOpen && !!(detailPath || seriesKey || seriesTitle),
+    staleTime: 0,
+    refetchOnReconnect: true,
+    refetchOnMount: 'always',
+    retry: 1,
+  });
+  const details = detailsQuery.data;
+  const subject = details?.subject as Movie | undefined;
+  const rawEpisodes = details?.resource?.episodes || details?.episodes;
+  const rawSeasons = details?.resource?.seasons?.length
+    ? details.resource.seasons
+    : subject?.seasons?.length
+      ? subject.seasons
+      : Array.isArray(rawEpisodes)
+        ? [{ se: details?.resource?.season || details?.season || 1, episodes: rawEpisodes }]
+        : [];
+  const playbackSeasons = useMemo(() => buildPlaybackSeasons(rawSeasons), [rawSeasons]);
+  const title = String(subject?.title || seriesTitle || 'Series');
+  const sourceSeriesKey = String(seriesKey || subject?.subjectId || '');
+  const sourceDetailPath = String(subject?.detailPath || detailPath || '');
+  const sourcePosterUrl = String(subject?.cover?.url || subject?.coverUrl || posterUrl || '');
+  const rawDubs = subject?.dubs?.length ? subject.dubs : details?.dubs || [];
+  const audioDubs = useMemo<AudioOption[]>(() => (Array.isArray(rawDubs) ? rawDubs : [])
+    .map((dub: any) => {
+      const sourceSubjectId = String(dub.subjectId || dub.subject_id || '');
+      const sourceDetailPath = String(dub.detailPath || dub.detail_path || '');
+      const language = String(dub.lanName || dub.language || dub.lanCode || 'Audio dub');
+      const isOriginal = !!dub.original;
+      return {
+        id: `dub:${sourceSubjectId}`,
+        language,
+        code: String(dub.lanCode || dub.languageCode || ''),
+        label: `${language}${isOriginal ? ' · Original' : ''}`,
+        kind: 'dub' as const,
+        sourceSubjectId,
+        sourceDetailPath,
+        isOriginal,
+      };
+    })
+    .filter((dub) => !!dub.sourceSubjectId && !!dub.sourceDetailPath), [rawDubs]);
+  const selectedDub = audioDubs.find((track) => track.id === selectedAudio);
+  const playbackSubject = subject && selectedDub
+    ? { ...subject, subjectId: selectedDub.sourceSubjectId!, detailPath: selectedDub.sourceDetailPath! }
+    : subject;
+  const selectedSeason = playbackSeasons.find((item) => item.number === season);
+  const activeEpisode = selectedSeason?.episodes.find((item) => item.number === episode);
+  const sourceQuery = useQuery({
+    queryKey: ['download-series-source', playbackSubject?.subjectId, playbackSubject?.detailPath, season, episode],
+    queryFn: () => getStreams(playbackSubject!, season, episode),
+    enabled: pickerOpen && !!playbackSubject?.subjectId && !!playbackSubject?.detailPath && !!activeEpisode,
+    staleTime: 0,
+    refetchOnReconnect: true,
+    retry: false,
+  });
+  const streams = sourceQuery.data || [];
+  const selectedStream = streams.find((stream) => stream.id === selectedStreamId) || streams[0];
+  const embeddedAudioTracks = useMemo(
+    () => [...new Map(streams.flatMap((stream) => stream.audioTracks).map((track) => [track.id || track.code || track.label, track])).values()],
+    [streams],
+  );
+  const audioTracks = useMemo(() => [...audioDubs, ...embeddedAudioTracks], [audioDubs, embeddedAudioTracks]);
+  const selectedAudioVariantKey = getDownloadAudioVariantKey(selectedAudio, audioTracks);
+  const selectedAudioLabel = getDownloadAudioLabel(selectedAudio, audioTracks);
+  const episodeResourcesQuery = useQuery({
+    queryKey: ['download-series-episode-sizes', playbackSubject?.subjectId, playbackSubject?.detailPath, season],
+    queryFn: () => loadEpisodeSizes(playbackSubject!, season, selectedSeason?.episodes || []),
+    enabled: pickerOpen && !!playbackSubject?.subjectId && !!selectedSeason?.episodes.length,
+    staleTime: 300_000,
+    retry: false,
+  });
+  const existingEpisodeVariants = useMemo(() => {
+    if (!subject || !playbackSubject || !selectedStream || !selectedSeason) return {};
+    return Object.fromEntries(selectedSeason.episodes.flatMap((item) => {
+      const baseTitle = `${title} S${season} E${item.number} · ${item.title}`;
+      const match = findMatchingDownloadVariant(items, {
+        kind: 'episode',
+        sourceSubjectId: String(playbackSubject.subjectId),
+        sourceDetailPath: String(playbackSubject.detailPath || sourceDetailPath),
+        seriesKey: sourceSeriesKey,
+        seriesTitle: title,
+        season,
+        episode: item.number,
+        baseTitle,
+        audioVariantKey: selectedAudioVariantKey,
+        audioLabel: selectedAudioLabel,
+        resolution: normalizeDownloadResolution(selectedStream.quality),
+      });
+      return match
+        ? [[item.number, {
+            state: match.state,
+            resolution: match.resolution || selectedStream.quality,
+            audioLabel: match.audioLabel || selectedAudioLabel,
+          }]]
+        : [];
+    }));
+  }, [
+    items,
+    playbackSubject,
+    selectedAudioLabel,
+    selectedAudioVariantKey,
+    selectedSeason,
+    selectedStream,
+    season,
+    sourceDetailPath,
+    sourceSeriesKey,
+    subject,
+    title,
+  ]);
+
+  useEffect(() => {
+    if (!playbackSeasons.length) return;
+    if (!playbackSeasons.some((item) => item.number === season)) {
+      const firstSeason = playbackSeasons[0];
+      setSeason(firstSeason.number);
+      setEpisode(firstSeason.episodes[0]?.number || 1);
+      setSelectedDownloadEpisodes([]);
+    }
+  }, [playbackSeasons, season]);
+
+  useEffect(() => {
+    const available = sourceQuery.data || [];
+    if (!available.length) return;
+    setSelectedStreamId((current) => available.some((stream) => stream.id === current) ? current : available[0].id);
+  }, [sourceQuery.data]);
+
+  const changeSeason = (nextSeason: number) => {
+    setSeason(nextSeason);
+    setEpisode(playbackSeasons.find((item) => item.number === nextSeason)?.episodes[0]?.number || 1);
+    setSelectedDownloadEpisodes([]);
+    setActionError('');
+  };
+
+  const toggleDownloadEpisode = (episodeNumber: number) => {
+    if (existingEpisodeVariants[episodeNumber]) return;
+    setSelectedDownloadEpisodes((current) => current.includes(episodeNumber)
+      ? current.filter((number) => number !== episodeNumber)
+      : [...current, episodeNumber].sort((a, b) => a - b));
+    setActionError('');
+  };
+
+  const toggleSelectAllEpisodes = () => {
+    const selectable = (selectedSeason?.episodes || [])
+      .map((item) => item.number)
+      .filter((number) => !existingEpisodeVariants[number]);
+    const allSelected = selectable.length > 0
+      && selectable.every((number) => selectedDownloadEpisodes.includes(number));
+    setSelectedDownloadEpisodes((current) => allSelected
+      ? current.filter((number) => !selectable.includes(number))
+      : [...new Set([...current, ...selectable])].sort((a, b) => a - b));
+  };
+
+  const downloadMoreEpisodes = async () => {
+    const episodeNumbers = [...new Set(selectedDownloadEpisodes)]
+      .filter((number) => !existingEpisodeVariants[number])
+      .sort((a, b) => a - b);
+    if (!subject || !playbackSubject || !selectedStream || !episodeNumbers.length || actionLoading) return;
+    if (Platform.OS === 'web') {
+      Alert.alert('Use an Android device', 'Episode downloads are available in the Android app.');
+      return;
+    }
+    if (!(await canStart())) return;
+
+    setActionLoading('download');
+    setActionError('');
+    setDownloadNotice('');
+    setDownloadProgress({ current: 0, total: episodeNumbers.length });
+    const selectedResolution = normalizeDownloadResolution(selectedStream.quality);
+    let queued = 0;
+    let failed = 0;
+
+    try {
+      for (let offset = 0; offset < episodeNumbers.length; offset += 3) {
+        const batch = episodeNumbers.slice(offset, offset + 3);
+        const resolved = await Promise.all(batch.map(async (episodeNumber) => {
+          try {
+            const sources = await getStreams(playbackSubject, season, episodeNumber);
+            return {
+              episodeNumber,
+              source: sources.find(
+                (item) => normalizeDownloadResolution(item.quality) === selectedResolution,
+              ),
+            };
+          } catch {
+            return { episodeNumber, source: undefined };
+          }
+        }));
+
+        for (const { episodeNumber, source } of resolved) {
+          if (!source) {
+            failed += 1;
+            continue;
+          }
+          const url = source.downloadUrl || source.proxyUrl || source.url;
+          if (!url) {
+            failed += 1;
+            continue;
+          }
+          const episodeTitle = selectedSeason?.episodes.find((item) => item.number === episodeNumber)?.title
+            || `Episode ${String(episodeNumber).padStart(2, '0')}`;
+          const baseTitle = `${title} S${season} E${episodeNumber} · ${episodeTitle}`;
+          const audioSuffix = selectedAudioVariantKey === 'auto' ? '' : ` · ${selectedAudioLabel}`;
+          const started = await startDownload(
+            `${baseTitle}${audioSuffix} · ${source.quality}p`,
+            url,
+            {
+              seriesKey: sourceSeriesKey,
+              seriesTitle: title,
+              seriesDetailPath: sourceDetailPath,
+              posterUrl: sourcePosterUrl,
+              season,
+              episode: episodeNumber,
+              episodeTitle,
+              sourceSubjectId: String(playbackSubject.subjectId),
+              sourceDetailPath: String(playbackSubject.detailPath || sourceDetailPath),
+              baseTitle,
+              audioVariantKey: selectedAudioVariantKey,
+              audioLabel: selectedAudioLabel,
+              resolution: normalizeDownloadResolution(source.quality),
+            },
+            source.headers,
+          );
+          if (started) queued += 1;
+          else failed += 1;
+        }
+        setDownloadProgress({ current: Math.min(offset + batch.length, episodeNumbers.length), total: episodeNumbers.length });
+      }
+
+      if (queued) {
+        setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.`);
+        Alert.alert(
+          'Downloads started',
+          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${failed ? ` ${failed} could not be started for the selected audio and resolution.` : ''}`,
+          [createViewDownloadsAction((route) => router.push(route as never))],
+        );
+        setSelectedDownloadEpisodes([]);
+      }
+      if (failed) {
+        setActionError(`${failed} selected episode${failed === 1 ? '' : 's'} had no source for the selected audio and resolution.`);
+      }
+      if (!queued && !failed) setActionError('No episodes were added to Downloads.');
+    } catch (error) {
+      setActionError(userSafeErrorMessage(error, 'Episode downloads could not be started. Check your connection and try again.'));
+    } finally {
+      setActionLoading(null);
+      setDownloadProgress(null);
+    }
+  };
 
   const play = (item: DownloadItem) => {
     const identity = getEpisodeIdentity(item);
@@ -114,14 +396,94 @@ export default function DownloadSeriesScreen() {
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15, marginTop: 19 }}>
           <View style={{ width: 82, height: 111, borderRadius: 15, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
-            {posterUrl ? <Image source={{ uri: posterUrl }} contentFit="cover" cachePolicy="disk" style={{ width: '100%', height: '100%' }} /> : <Ionicons name="albums-outline" size={29} color={colors.primary} />}
+            {sourcePosterUrl ? <Image source={{ uri: sourcePosterUrl }} contentFit="cover" cachePolicy="disk" style={{ width: '100%', height: '100%' }} /> : <Ionicons name="albums-outline" size={29} color={colors.primary} />}
           </View>
           <View style={{ flex: 1 }}>
             <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10, letterSpacing: 1.5 }}>YOUR SERIES DOWNLOADS</Text>
-            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: 24, lineHeight: 29, marginTop: 5 }}>{seriesTitle || 'Series'}</Text>
+            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: 24, lineHeight: 29, marginTop: 5 }}>{title}</Text>
             <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 6 }}>{episodes.filter((item) => item.state === 'complete').length} ready · {episodes.filter((item) => item.state !== 'complete').length} saving</Text>
           </View>
         </View>
+
+        <Pressable
+          onPress={() => {
+            setPickerOpen((open) => !open);
+            setActionError('');
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={pickerOpen ? 'Close download more episodes' : 'Download more episodes'}
+          testID="series-download-more"
+          style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, marginTop: 18, borderRadius: 15, backgroundColor: colors.primary, paddingHorizontal: 14 }}
+        >
+          <Ionicons name={pickerOpen ? 'chevron-up' : 'add-circle-outline'} size={18} color={colors.primaryForeground} />
+          <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 13 }}>{pickerOpen ? 'Close episode picker' : 'Download more episodes'}</Text>
+        </Pressable>
+
+        {pickerOpen ? (
+          <View style={{ marginTop: 15 }}>
+            {detailsQuery.isLoading ? (
+              <View style={{ paddingVertical: 27, alignItems: 'center', gap: 10, borderRadius: 18, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+                <ActivityIndicator color={colors.primary} />
+                <Text style={{ color: colors.mutedForeground, fontSize: 12 }}>Loading live episode options…</Text>
+              </View>
+            ) : detailsQuery.isError ? (
+              <View style={{ padding: 16, borderRadius: 18, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+                <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 14 }}>Episode options are unavailable</Text>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12, lineHeight: 18, marginTop: 6 }}>Check your connection and retry. No sample episode list is shown.</Text>
+                <Pressable onPress={() => void detailsQuery.refetch()} accessibilityRole="button" accessibilityLabel="Retry loading live series options" testID="series-options-retry" style={{ alignSelf: 'flex-start', marginTop: 12, paddingVertical: 9, paddingHorizontal: 13, borderRadius: 10, backgroundColor: colors.secondary }}>
+                  <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>Try again</Text>
+                </Pressable>
+              </View>
+            ) : subject && playbackSeasons.length ? (
+              <PlaybackOptionsPanel
+                title={title}
+                isSeries
+                seasons={playbackSeasons}
+                selectedSeason={season}
+                selectedEpisode={episode}
+                onSeasonChange={changeSeason}
+                onEpisodeChange={(number) => {
+                  setEpisode(number);
+                  setActionError('');
+                }}
+                streams={streams}
+                episodeResources={episodeResourcesQuery.data || {}}
+                episodeResourcesLoading={episodeResourcesQuery.isFetching}
+                loading={sourceQuery.isLoading}
+                error={sourceQuery.isError ? 'Episode sources could not be loaded. Check your connection and retry.' : undefined}
+                onRetry={() => void sourceQuery.refetch()}
+                selectedStreamId={selectedStream?.id || selectedStreamId}
+                onStreamChange={setSelectedStreamId}
+                selectedAudio={selectedAudio}
+                audioTracks={audioTracks}
+                onAudioChange={(value) => {
+                  setSelectedAudio(value);
+                  setSelectedStreamId('');
+                  setActionError('');
+                }}
+                selectedSubtitle=""
+                subtitles={selectedStream?.subtitles || []}
+                showSubtitleSelector={false}
+                onSubtitleChange={() => undefined}
+                selectedDownloadEpisodes={selectedDownloadEpisodes}
+                alreadyDownloadedEpisodes={existingEpisodeVariants}
+                onToggleDownloadEpisode={toggleDownloadEpisode}
+                onSelectAllEpisodes={toggleSelectAllEpisodes}
+                onDownloadEpisodes={() => void downloadMoreEpisodes()}
+                downloadProgress={downloadProgress || undefined}
+                downloadNotice={downloadNotice}
+                actionError={actionError}
+                onDownload={() => undefined}
+                actionLoading={actionLoading || undefined}
+              />
+            ) : (
+              <View style={{ padding: 16, borderRadius: 18, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+                <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 14 }}>No live episode list is available</Text>
+                <Text style={{ color: colors.mutedForeground, fontSize: 12, lineHeight: 18, marginTop: 6 }}>The provider did not return seasons for this series. Existing downloads are still available below.</Text>
+              </View>
+            )}
+          </View>
+        ) : null}
 
         {episodes.length === 0 ? (
           <View style={{ alignItems: 'center', paddingHorizontal: 20, paddingVertical: 31, marginTop: 21, borderRadius: 22, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>

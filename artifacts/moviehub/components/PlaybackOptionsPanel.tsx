@@ -35,8 +35,11 @@ type Props = {
   selectedSubtitle: string;
   subtitles: Stream['subtitles'];
   subtitlesLoading?: boolean;
+  showSubtitleSelector?: boolean;
   onSubtitleChange: (subtitleUrl: string) => void;
   selectedDownloadEpisodes: number[];
+  alreadyDownloadedEpisodes?: Record<number, { state: string; resolution?: string; audioLabel?: string }>;
+  downloadAlreadyExists?: { state: string };
   onToggleDownloadEpisode: (episode: number) => void;
   onSelectAllEpisodes: () => void;
   onDownloadEpisodes: () => void;
@@ -147,18 +150,24 @@ export function PlaybackOptionsPanel(props: Props) {
     ? props.subtitles.find((subtitle) => subtitle.url === props.selectedSubtitle)?.language || 'Selected subtitle'
     : 'Off';
   const selectedQuality = activeStream ? `${activeStream.quality}p` : 'Choose quality';
-  const allEpisodesSelected = !!selectedSeason?.episodes.length
-    && selectedSeason.episodes.every((episode) => props.selectedDownloadEpisodes.includes(episode.number));
-  const selectedEpisodeSizes = props.selectedDownloadEpisodes.map((episodeNumber) => {
+  const selectableEpisodes = (selectedSeason?.episodes || []).filter(
+    (episode) => !props.alreadyDownloadedEpisodes?.[episode.number],
+  );
+  const allEpisodesSelected = !!selectableEpisodes.length
+    && selectableEpisodes.every((episode) => props.selectedDownloadEpisodes.includes(episode.number));
+  const selectedAvailableEpisodes = props.selectedDownloadEpisodes.filter(
+    (episodeNumber) => !props.alreadyDownloadedEpisodes?.[episodeNumber],
+  );
+  const selectedEpisodeSizes = selectedAvailableEpisodes.map((episodeNumber) => {
     const resources = props.episodeResources?.[episodeNumber] || [];
     const resource = resources.find((item) => item.quality.replace(/p$/i, '') === String(activeStream?.quality || '').replace(/p$/i, ''))
       || resources[0];
     return parseSizeBytes(resource?.size);
   });
   const knownEpisodeSizes = selectedEpisodeSizes.filter((size): size is number => size !== null);
-  const selectedSizeLabel = !props.selectedDownloadEpisodes.length
+  const selectedSizeLabel = !selectedAvailableEpisodes.length
     ? ''
-    : knownEpisodeSizes.length === props.selectedDownloadEpisodes.length
+    : knownEpisodeSizes.length === selectedAvailableEpisodes.length
       ? formatSize(knownEpisodeSizes.reduce((sum, size) => sum + size, 0))
       : knownEpisodeSizes.length
         ? `At least ${formatSize(knownEpisodeSizes.reduce((sum, size) => sum + size, 0))}`
@@ -199,7 +208,7 @@ export function PlaybackOptionsPanel(props: Props) {
           <View style={{ height: 1, backgroundColor: colors.border, marginBottom: 10 }} />
           <View style={{ flexDirection: 'row', gap: 5 }}>
             <DropdownTrigger label="Audio" value={audioLabel} open={openMenu === 'audio'} onPress={() => selectMenu('audio')} testID="audio-selector" disabled={!!props.actionLoading} />
-            <DropdownTrigger label="Subs" value={subtitleLabel} open={openMenu === 'subtitle'} onPress={() => selectMenu('subtitle')} testID="subtitle-selector" disabled={!!props.actionLoading} />
+            {props.showSubtitleSelector !== false ? <DropdownTrigger label="Subs" value={subtitleLabel} open={openMenu === 'subtitle'} onPress={() => selectMenu('subtitle')} testID="subtitle-selector" disabled={!!props.actionLoading} /> : null}
             <DropdownTrigger label="Res" value={selectedQuality} open={openMenu === 'quality'} onPress={() => selectMenu('quality')} testID="resolution-selector" disabled={!!props.actionLoading} />
             {props.isSeries ? (
               <DropdownTrigger
@@ -224,7 +233,7 @@ export function PlaybackOptionsPanel(props: Props) {
             </View>
           ) : null}
 
-          {openMenu === 'subtitle' ? (
+          {props.showSubtitleSelector !== false && openMenu === 'subtitle' ? (
             <View style={{ marginTop: 6, padding: 5, borderRadius: 13, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.border }}>
               <Choice label="Off" selected={!props.selectedSubtitle} onPress={() => { props.onSubtitleChange(''); setOpenMenu(null); }} />
               {props.subtitlesLoading ? <Text style={{ color: colors.mutedForeground, fontSize: 10, paddingHorizontal: 9, paddingVertical: 6 }}>Loading subtitle choices…</Text> : null}
@@ -271,7 +280,7 @@ export function PlaybackOptionsPanel(props: Props) {
             {props.isSeries ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 7 }}>
                 <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 12 }}>Episodes</Text>
-                {selectedSeason?.episodes.length ? (
+                {selectableEpisodes.length ? (
                   <Pressable
                     onPress={props.onSelectAllEpisodes}
                     accessibilityRole="button"
@@ -303,29 +312,44 @@ export function PlaybackOptionsPanel(props: Props) {
               <View style={{ gap: 6 }}>
                 {(selectedSeason?.episodes || []).map((episode) => {
                   const isPlaying = episode.number === props.selectedEpisode;
-                  const isForDownload = props.selectedDownloadEpisodes.includes(episode.number);
+                  const alreadyDownloaded = props.alreadyDownloadedEpisodes?.[episode.number];
+                  const isForDownload = props.selectedDownloadEpisodes.includes(episode.number) && !alreadyDownloaded;
+                  const isChecked = isForDownload || !!alreadyDownloaded;
                   const duration = formatEpisodeDuration(episode.duration);
                   const resources = props.episodeResources?.[episode.number] || [];
                   const episodeResource = resources.find((resource) => resource.quality === activeStream?.quality) || resources[0];
                   const resourceLine = episodeResource?.size && episodeResource.size !== '—'
                     ? `${episodeResource.quality}p · ${episodeResource.size}${duration ? ` · ${duration}` : ''}`
                     : props.episodeResourcesLoading ? 'Checking file size…' : 'File size unavailable';
+                  const savedQuality = alreadyDownloaded?.resolution
+                    ? /^[248]k$/i.test(alreadyDownloaded.resolution)
+                      ? alreadyDownloaded.resolution.toUpperCase()
+                      : `${alreadyDownloaded.resolution.replace(/p$/i, '')}p`
+                    : '';
+                  const savedAudio = alreadyDownloaded?.audioLabel && alreadyDownloaded.audioLabel !== 'Auto'
+                    ? ` · ${alreadyDownloaded.audioLabel}`
+                    : '';
+                  const episodeStatus = alreadyDownloaded
+                    ? `${alreadyDownloaded.state === 'complete' ? 'Already saved' : 'In Downloads'}${savedQuality ? ` · ${savedQuality}` : ''}${savedAudio}`
+                    : resourceLine;
                   return (
                     <View
                       key={episode.number}
-                      style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 7, borderRadius: 12, backgroundColor: isPlaying ? 'rgba(228,17,17,.1)' : colors.background, borderWidth: 1, borderColor: isPlaying ? colors.primary : colors.border }}
+                      style={{ minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 7, borderRadius: 12, backgroundColor: isPlaying ? 'rgba(228,17,17,.1)' : colors.background, borderWidth: 1, borderColor: isPlaying ? colors.primary : colors.border, opacity: alreadyDownloaded ? 0.58 : 1 }}
                     >
                       <Pressable
                         onPress={() => props.onToggleDownloadEpisode(episode.number)}
                         accessibilityRole="checkbox"
-                        accessibilityState={{ checked: isForDownload }}
-                        accessibilityLabel={`${isForDownload ? 'Remove' : 'Add'} episode ${episode.number} ${episode.title} ${isForDownload ? 'from' : 'to'} downloads`}
-                        disabled={!!props.actionLoading}
+                        accessibilityState={{ checked: isChecked, disabled: !!alreadyDownloaded || !!props.actionLoading }}
+                        accessibilityLabel={alreadyDownloaded
+                          ? `Episode ${episode.number} ${episode.title} ${alreadyDownloaded.state === 'complete' ? 'is already saved' : 'is already in Downloads'} in the selected audio and resolution`
+                          : `${isForDownload ? 'Remove' : 'Add'} episode ${episode.number} ${episode.title} ${isForDownload ? 'from' : 'to'} downloads`}
+                        disabled={!!alreadyDownloaded || !!props.actionLoading}
                         testID={`download-episode-${episode.number}`}
                         style={{ width: 26, height: 32, alignItems: 'center', justifyContent: 'center' }}
                       >
-                        <View style={{ width: 17, height: 17, borderRadius: 5, borderWidth: 1.3, borderColor: isForDownload ? colors.primary : colors.mutedForeground, backgroundColor: isForDownload ? colors.primary : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                          {isForDownload ? <Ionicons name="checkmark" size={12} color={colors.primaryForeground} /> : null}
+                          <View style={{ width: 17, height: 17, borderRadius: 5, borderWidth: 1.3, borderColor: isChecked ? colors.primary : colors.mutedForeground, backgroundColor: isChecked ? colors.primary : 'transparent', alignItems: 'center', justifyContent: 'center', opacity: alreadyDownloaded ? 0.72 : 1 }}>
+                          {isChecked ? <Ionicons name="checkmark" size={12} color={colors.primaryForeground} /> : null}
                         </View>
                       </Pressable>
                       <Pressable
@@ -341,7 +365,7 @@ export function PlaybackOptionsPanel(props: Props) {
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 10.5 }}>{episode.title}</Text>
-                          <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 8.5, marginTop: 2 }}>{resourceLine}</Text>
+                          <Text numberOfLines={1} style={{ color: alreadyDownloaded ? colors.primary : colors.mutedForeground, fontSize: 8.5, marginTop: 2 }}>{episodeStatus}</Text>
                         </View>
                         {isPlaying ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary }} /> : null}
                       </Pressable>
@@ -351,19 +375,19 @@ export function PlaybackOptionsPanel(props: Props) {
                 {!selectedSeason?.episodes.length ? <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15 }}>Episode details are not available for this season.</Text> : null}
                 <Pressable
                   onPress={props.onDownloadEpisodes}
-                  disabled={!props.selectedDownloadEpisodes.length || !!props.actionLoading}
+                  disabled={!selectedAvailableEpisodes.length || !!props.actionLoading}
                   accessibilityRole="button"
-                  accessibilityLabel={`Download ${props.selectedDownloadEpisodes.length} selected episodes`}
+                  accessibilityLabel={`Download ${selectedAvailableEpisodes.length} selected episodes`}
                   testID="download-selected-episodes"
-                  style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 2, paddingHorizontal: 10, borderRadius: 12, backgroundColor: props.selectedDownloadEpisodes.length ? colors.secondary : colors.background, borderWidth: 1, borderColor: colors.border, opacity: props.selectedDownloadEpisodes.length ? 1 : 0.55 }}
+                  style={{ minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginTop: 2, paddingHorizontal: 10, borderRadius: 12, backgroundColor: selectedAvailableEpisodes.length ? colors.secondary : colors.background, borderWidth: 1, borderColor: colors.border, opacity: selectedAvailableEpisodes.length ? 1 : 0.55 }}
                 >
                   <Ionicons name={props.actionLoading === 'download' ? 'refresh' : 'download-outline'} size={15} color={colors.primary} />
                   <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>
                     {props.downloadProgress
                       ? `Preparing ${props.downloadProgress.current}/${props.downloadProgress.total}`
-                      : `Download ${props.selectedDownloadEpisodes.length} selected`}
+                      : `Download ${selectedAvailableEpisodes.length} selected`}
                   </Text>
-                  {props.selectedDownloadEpisodes.length ? <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', fontSize: 9 }}>{selectedQuality} · {selectedSizeLabel}</Text> : null}
+                  {selectedAvailableEpisodes.length ? <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', fontSize: 9 }}>{selectedQuality} · {selectedSizeLabel}</Text> : null}
                 </Pressable>
               </View>
             ) : null}
@@ -372,14 +396,16 @@ export function PlaybackOptionsPanel(props: Props) {
           {!props.isSeries ? (
             <Pressable
               onPress={props.onDownload}
-              disabled={!activeStream || !!props.actionLoading}
-              accessibilityLabel="Download selected resolution"
+              disabled={!activeStream || !!props.actionLoading || !!props.downloadAlreadyExists}
+              accessibilityLabel={props.downloadAlreadyExists ? 'Selected movie audio and resolution already downloaded' : 'Download selected resolution'}
               testID="download-selected-stream"
-              style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12, borderRadius: 13, backgroundColor: activeStream ? colors.primary : colors.secondary, borderWidth: 1, borderColor: colors.border, opacity: activeStream ? 1 : 0.5 }}
+              style={{ minHeight: 42, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 12, borderRadius: 13, backgroundColor: activeStream && !props.downloadAlreadyExists ? colors.primary : colors.secondary, borderWidth: 1, borderColor: colors.border, opacity: activeStream ? 1 : 0.5 }}
             >
-              <Ionicons name={props.actionLoading === 'download' ? 'refresh' : 'download-outline'} size={16} color={colors.primaryForeground} />
-              <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>
-                {props.actionLoading === 'download' ? 'Preparing download…' : `Download ${selectedQuality}`}
+              <Ionicons name={props.downloadAlreadyExists ? 'checkmark-circle' : props.actionLoading === 'download' ? 'refresh' : 'download-outline'} size={16} color={props.downloadAlreadyExists ? colors.primary : colors.primaryForeground} />
+              <Text style={{ color: props.downloadAlreadyExists ? colors.primary : colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>
+                {props.downloadAlreadyExists
+                  ? props.downloadAlreadyExists.state === 'complete' ? 'Already saved' : 'Already in Downloads'
+                  : props.actionLoading === 'download' ? 'Preparing download…' : `Download ${selectedQuality}`}
               </Text>
             </Pressable>
           ) : null}

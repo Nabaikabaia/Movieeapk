@@ -194,9 +194,15 @@ export default function DownloadsScreen() {
   };
 
   const renderSeries = (group: { key: string; title: string; posterUrl?: string; items: DownloadItem[] }) => {
+    const detailPath = group.items.find((item) => item.seriesDetailPath)?.seriesDetailPath;
     const openSeries = () => router.push({
       pathname: '/download-series',
-      params: { seriesKey: group.key, seriesTitle: group.title, ...(group.posterUrl ? { posterUrl: group.posterUrl } : {}) },
+      params: {
+        seriesKey: group.key,
+        seriesTitle: group.title,
+        ...(group.posterUrl ? { posterUrl: group.posterUrl } : {}),
+        ...(detailPath ? { detailPath } : {}),
+      },
     } as never);
     return (
       <Pressable key={group.key} onPress={openSeries} accessibilityRole="button" accessibilityLabel={`Open ${group.title}, ${group.items.length} downloads`} testID={`series-${group.key}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 13, padding: 13, borderRadius: 19, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>

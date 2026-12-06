@@ -22,6 +22,8 @@ function loadTypeScriptModule(filename) {
 try {
   const { episodeBelongsToSeries, getEpisodeIdentity, groupEpisodesBySeries, sortEpisodesNumerically } =
     loadTypeScriptModule('downloadEpisodes.ts');
+  const { findMatchingDownloadVariant, getDownloadAudioLabel, getDownloadAudioVariantKey } =
+    loadTypeScriptModule('downloadVariants.ts');
   const { createViewDownloadsAction } = loadTypeScriptModule('downloadNavigation.ts');
 
   const episode = (id, title, metadata = {}) => ({
@@ -114,6 +116,92 @@ try {
     'legacy title-only episodes must remain in their own title-based group',
   );
 
+  const movieVariant = {
+    sourceSubjectId: 'movie-17',
+    sourceDetailPath: '/movie/17',
+    baseTitle: 'A Film',
+    audioVariantKey: 'auto',
+    audioLabel: 'Auto',
+    resolution: '1080',
+  };
+  const savedMovie = episode('movie-1080', 'A Film · 1080p', {
+    state: 'complete',
+    ...movieVariant,
+  });
+  assert.equal(findMatchingDownloadVariant([savedMovie], { kind: 'movie', ...movieVariant }), savedMovie);
+  assert.equal(
+    findMatchingDownloadVariant([savedMovie], { kind: 'movie', ...movieVariant, resolution: '720p' }),
+    undefined,
+    'a saved resolution must not block a different resolution',
+  );
+  assert.equal(
+    findMatchingDownloadVariant([savedMovie], { kind: 'movie', ...movieVariant, audioVariantKey: 'dub:fr', audioLabel: 'French' }),
+    undefined,
+    'a saved audio track must not block another audio track',
+  );
+  assert.equal(
+    findMatchingDownloadVariant([savedMovie], { kind: 'movie', ...movieVariant, sourceSubjectId: 'movie-99' }),
+    undefined,
+    'a matching title must not make a different provider subject look downloaded',
+  );
+  assert.equal(
+    findMatchingDownloadVariant([{ ...savedMovie, state: 'cancelled' }], { kind: 'movie', ...movieVariant }),
+    undefined,
+    'cancelled downloads must not block a retry',
+  );
+  const legacyMovie = episode('legacy-movie', 'A Film · Français · 720p', { state: 'complete' });
+  assert.equal(
+    findMatchingDownloadVariant([legacyMovie], {
+      kind: 'movie',
+      ...movieVariant,
+      audioVariantKey: 'track:fr',
+      audioLabel: 'Français',
+      resolution: '720',
+    }),
+    legacyMovie,
+    'legacy title suffixes must identify their saved audio and resolution when possible',
+  );
+
+  const seriesVariant = {
+    sourceSubjectId: 'series-dub-fr',
+    sourceDetailPath: '/series/dub-fr',
+    seriesKey: 'catalog-42',
+    seriesTitle: 'North Shore',
+    season: 2,
+    episode: 3,
+    baseTitle: 'North Shore S2 E3 · The Crossing',
+    audioVariantKey: 'dub:series-dub-fr',
+    audioLabel: 'French',
+    resolution: '1080',
+  };
+  const savedEpisode = episode('series-episode', `${seriesVariant.baseTitle} · French · 1080p`, {
+    state: 'complete',
+    ...seriesVariant,
+  });
+  assert.equal(
+    findMatchingDownloadVariant([savedEpisode], { kind: 'episode', ...seriesVariant }),
+    savedEpisode,
+    'the exact episode, audio, and resolution must be recognized',
+  );
+  assert.equal(
+    findMatchingDownloadVariant([savedEpisode], { kind: 'episode', ...seriesVariant, episode: 4 }),
+    undefined,
+    'a different episode must remain available',
+  );
+  assert.equal(
+    findMatchingDownloadVariant([savedEpisode], { kind: 'episode', ...seriesVariant, resolution: '720' }),
+    undefined,
+    'an alternate resolution must remain available',
+  );
+  assert.equal(
+    findMatchingDownloadVariant([savedEpisode], { kind: 'episode', ...seriesVariant, audioVariantKey: 'auto', audioLabel: 'Auto' }),
+    undefined,
+    'an alternate audio track must remain available',
+  );
+  const dubTrack = { id: 'dub:series-dub-fr', language: 'French', code: 'fr', label: 'French', kind: 'dub', sourceSubjectId: 'series-dub-fr' };
+  assert.equal(getDownloadAudioVariantKey(dubTrack.id, [dubTrack]), 'dub:series-dub-fr');
+  assert.equal(getDownloadAudioLabel(dubTrack.id, [dubTrack]), 'French');
+
   const routes = [];
   const action = createViewDownloadsAction((route) => routes.push(route));
   assert.equal(action.text, 'View Downloads');
@@ -131,11 +219,24 @@ try {
   );
   const downloadsSource = readFileSync(path.join(projectDir, 'components', 'DownloadsScreen.tsx'), 'utf8');
   assert.match(downloadsSource, /groupEpisodesBySeries\(visibleItems\)/, 'Downloads must use the tested series grouping');
+  assert.match(downloadsSource, /detailPath\s*=\s*group\.items\.find/, 'series navigation must carry provider detail identity');
   const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
   assert.match(seriesSource, /episodeBelongsToSeries\(item, seriesKey, seriesTitle\)/, 'series details must use the tested series matching rule');
   assert.match(seriesSource, /sortEpisodesNumerically\(items\.filter/, 'series details must use the tested numeric ordering');
+  assert.match(seriesSource, /testID="series-download-more"/, 'series folders must expose a Download more action');
+  assert.match(seriesSource, /<PlaybackOptionsPanel/, 'series folders must reuse the live details picker');
+  assert.match(seriesSource, /findMovies\(String\(seriesTitle \|\| ''\)/, 'legacy folders must resolve series details from the live provider');
+  assert.match(seriesSource, /getStreams\(playbackSubject, season, episodeNumber\)/, 'series episode downloads must request live sources');
+  assert.match(seriesSource, /normalizeDownloadResolution\(item\.quality\) === selectedResolution/, 'series episode downloads must use the selected resolution without fallback');
+  const downloadsContextSource = readFileSync(path.join(projectDir, 'lib', 'Downloads.tsx'), 'utf8');
+  assert.match(downloadsContextSource, /findMatchingDownloadVariant/, 'the download manager must reject exact duplicate variants');
+  assert.match(downloadsContextSource, /metadata\.audioVariantKey/, 'download identity must persist audio selection');
+  assert.match(downloadsContextSource, /metadata\.resolution/, 'download identity must persist selected resolution');
+  const panelSource = readFileSync(path.join(projectDir, 'components', 'PlaybackOptionsPanel.tsx'), 'utf8');
+  assert.match(panelSource, /alreadyDownloadedEpisodes/, 'saved exact episode variants must be displayed and disabled');
+  assert.match(panelSource, /downloadAlreadyExists/, 'a saved exact movie variant must not be offered twice');
 
-  console.log('Episode and Downloads checks passed: numeric ordering, explicit and legacy grouping, and movie/episode confirmation navigation.');
+  console.log('Download checks passed: episode grouping, exact audio/resolution matching, duplicate prevention, and series-folder picker wiring.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
