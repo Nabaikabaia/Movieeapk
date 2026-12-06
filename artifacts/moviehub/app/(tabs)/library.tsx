@@ -30,18 +30,30 @@ const extractThumbnail=createThumbnailExtractor(createVideoPlayer,Platform.OS);
 function VideoPreview({uri,name,color,background,onPress}:{uri:string;name:string;color:string;background:string;onPress:()=>void}){
  const[thumbnail,setThumbnail]=useState<VideoThumbnail|null>(null);
  const[loading,setLoading]=useState(true);
+  const[attempt,setAttempt]=useState(0);
  useEffect(()=>{
   let active=true;
   setLoading(true);
+   setThumbnail(null);
   void extractThumbnail(uri).then(result=>{
    if(active){setThumbnail(result);setLoading(false);}
   });
   return()=>{active=false;};
- },[uri]);
- return <Pressable onPress={onPress} accessibilityLabel={`Play ${name}`} style={{width:76,height:68,borderRadius:10,backgroundColor:background,alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
-  {thumbnail?<Image source={thumbnail} contentFit="cover" style={{width:76,height:68}} accessibilityLabel={`Preview of ${name}`}/>:<><Ionicons name="film-outline" size={22} color={color}/><Text style={{color,fontSize:9,marginTop:3}}>{loading?'Loading…':'No preview'}</Text></>}
-  <View style={{position:'absolute',right:5,bottom:5,width:25,height:25,borderRadius:13,backgroundColor:'rgba(0,0,0,0.6)',alignItems:'center',justifyContent:'center'}}><Ionicons name="play" size={13} color="white"/></View>
- </Pressable>;
+  },[uri,attempt]);
+  return <View style={{width:76,height:68,position:'relative'}}>
+   <Pressable onPress={onPress} accessibilityLabel={`Play ${name}`} style={{width:76,height:68,borderRadius:10,backgroundColor:background,alignItems:'center',justifyContent:'center',overflow:'hidden'}}>
+    {thumbnail?<Image source={thumbnail} contentFit="cover" style={{width:76,height:68}} accessibilityLabel={`Preview of ${name}`}/>:<><Ionicons name="film-outline" size={22} color={color}/><Text style={{color,fontSize:9,marginTop:3}}>{loading?'Loading…':'No preview'}</Text></>}
+    <View style={{position:'absolute',right:5,bottom:5,width:25,height:25,borderRadius:13,backgroundColor:'rgba(0,0,0,0.6)',alignItems:'center',justifyContent:'center'}}><Ionicons name="play" size={13} color="white"/></View>
+   </Pressable>
+   {!loading&&!thumbnail?<Pressable
+    onPress={()=>setAttempt(value=>value+1)}
+    accessibilityRole="button"
+    accessibilityLabel={`Retry preview for ${name}`}
+    testID="retry-video-preview"
+    hitSlop={4}
+    style={{position:'absolute',top:4,right:4,width:23,height:23,borderRadius:12,backgroundColor:'rgba(0,0,0,0.78)',alignItems:'center',justifyContent:'center'}}
+   ><Ionicons name="refresh" size={13} color="white"/></Pressable>:null}
+  </View>;
 }
 
 export default function Library(){

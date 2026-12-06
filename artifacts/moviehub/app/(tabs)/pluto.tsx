@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
@@ -9,6 +10,12 @@ import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { getPluto } from '@/lib/providers';
+import {
+  getPlutoChannelKey,
+  loadPlutoFavoriteIds,
+  savePlutoFavoriteIds,
+  togglePlutoFavoriteIds,
+} from '@/lib/plutoChannelFavorites';
 import { Empty, Loading, Problem } from '@/lib/ui';
 
 export default function PlutoTV() {
@@ -16,14 +23,70 @@ export default function PlutoTV() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [filter, setFilter] = useState('');
+  const [favoriteIds, setFavoriteIds] = useState<string[]>([]);
+  const [favoritesReady, setFavoritesReady] = useState(false);
+  const [showFavorites, setShowFavorites] = useState(false);
+  const [favoriteError, setFavoriteError] = useState('');
+  const favoriteIdsRef = useRef<string[]>([]);
+  const savedFavoriteIdsRef = useRef<string[]>([]);
+  const favoriteWriteRef = useRef(0);
+  const favoriteStorageQueueRef = useRef<Promise<void>>(Promise.resolve());
   const query = useQuery({ queryKey: ['pluto', 'channels'], queryFn: getPluto, staleTime: 300_000 });
   const channels: any[] = query.data || [];
+
+  useEffect(() => {
+    let active = true;
+    void loadPlutoFavoriteIds(AsyncStorage)
+      .then((saved) => {
+        if (!active) return;
+        favoriteIdsRef.current = saved;
+        savedFavoriteIdsRef.current = saved;
+        setFavoriteIds(saved);
+      })
+      .catch(() => {
+        if (active) setFavoriteError('Saved channels could not be loaded from this device.');
+      })
+      .finally(() => {
+        if (active) setFavoritesReady(true);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const toggleFavorite = (channel: any) => {
+    if (!favoritesReady) return;
+    const id = getPlutoChannelKey(channel);
+    if (!id) return;
+    const next = togglePlutoFavoriteIds(favoriteIdsRef.current, id);
+    const write = ++favoriteWriteRef.current;
+    favoriteIdsRef.current = next;
+    setFavoriteIds(next);
+    setFavoriteError('');
+    favoriteStorageQueueRef.current = favoriteStorageQueueRef.current
+      .catch(() => undefined)
+      .then(() => savePlutoFavoriteIds(AsyncStorage, next))
+      .then(() => {
+        savedFavoriteIdsRef.current = next;
+        if (write === favoriteWriteRef.current) setFavoriteError('');
+      })
+      .catch(() => {
+        if (write !== favoriteWriteRef.current) return;
+        favoriteIdsRef.current = savedFavoriteIdsRef.current;
+        setFavoriteIds(savedFavoriteIdsRef.current);
+        setFavoriteError('Could not save channel changes. Try again.');
+      });
+  };
+
   const visible = useMemo(() => {
     const term = filter.trim().toLowerCase();
     return term
-      ? channels.filter((channel) => `${channel.name || ''} ${channel.category || ''} ${channel.slug || ''}`.toLowerCase().includes(term))
-      : channels;
-  }, [channels, filter]);
+      ? channels.filter((channel) => {
+          const matchesSearch = `${channel.name || ''} ${channel.category || ''} ${channel.slug || ''}`.toLowerCase().includes(term);
+          return matchesSearch && (!showFavorites || favoriteIds.includes(getPlutoChannelKey(channel)));
+        })
+      : showFavorites
+        ? channels.filter((channel) => favoriteIds.includes(getPlutoChannelKey(channel)))
+        : channels;
+  }, [channels, filter, favoriteIds, showFavorites]);
 
   const openChannel = (channel: any) => {
     const id = String(channel.id || channel._id || channel.slug || channel.name || channel.title || '');
@@ -58,42 +121,85 @@ export default function PlutoTV() {
         />
       </View>
 
+      <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 20, marginTop: 12 }}>
+        <Pressable
+          onPress={() => setShowFavorites(false)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: !showFavorites }}
+          accessibilityLabel="Show all Pluto channels"
+          style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 18, backgroundColor: !showFavorites ? colors.primary : colors.card, borderWidth: 1, borderColor: !showFavorites ? colors.primary : colors.border }}
+        >
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>All channels</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => setShowFavorites(true)}
+          disabled={!favoritesReady}
+          accessibilityRole="button"
+          accessibilityState={{ selected: showFavorites, disabled: !favoritesReady }}
+          accessibilityLabel={`Show ${favoriteIds.length} saved Pluto channels`}
+          style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 18, backgroundColor: showFavorites ? colors.primary : colors.card, borderWidth: 1, borderColor: showFavorites ? colors.primary : colors.border, opacity: favoritesReady ? 1 : 0.6 }}
+        >
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>Saved · {favoriteIds.length}</Text>
+        </Pressable>
+      </View>
+      {!!favoriteError ? <Text accessibilityRole="alert" style={{ color: colors.mutedForeground, paddingHorizontal: 20, marginTop: 8, fontSize: 12 }}>{favoriteError}</Text> : null}
+
       {query.isLoading && <Loading label="Finding Pluto channels…" />}
       {query.isError && <Problem message={query.error.message} retry={() => void query.refetch()} />}
 
       {!query.isLoading && !query.isError && !visible.length ? (
-        <Empty icon="tv-outline" title="No channels found" subtitle="Try a different channel name." />
+        <Empty
+          icon={showFavorites ? 'heart-outline' : 'tv-outline'}
+          title={showFavorites && !favoriteIds.length ? 'No saved channels yet' : 'No channels found'}
+          subtitle={showFavorites && !favoriteIds.length ? 'Tap the heart beside a channel to save it here.' : 'Try a different channel name.'}
+        />
       ) : null}
 
       <View style={{ gap: 9, paddingHorizontal: 17, marginTop: 16 }}>
         {visible.map((channel, index) => {
           const logo = channel.thumbnail || channel.logo || channel.image;
+          const channelId = getPlutoChannelKey(channel);
+          const channelName = channel.name || channel.title || channel.slug || 'live channel';
+          const isFavorite = !!channelId && favoriteIds.includes(channelId);
           return (
-            <Animated.View key={String(channel.id || channel.name || index)} entering={FadeInDown.delay(Math.min(index, 8) * 20).duration(300)}>
-              <Pressable
-                onPress={() => openChannel(channel)}
-                accessibilityRole="button"
-                accessibilityLabel={`Play ${channel.name || channel.title || channel.slug || 'live channel'}`}
-                testID={`pluto-channel-${String(channel.id || channel._id || channel.slug || channel.name || index)}`}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
-              >
-                {logo ? (
+            <Animated.View key={channelId || index} entering={FadeInDown.delay(Math.min(index, 8) * 20).duration(300)}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 8, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+                <Pressable
+                  onPress={() => openChannel(channel)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Play ${channelName}`}
+                  testID={`pluto-channel-${channelId || index}`}
+                  style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 4 }}
+                >
+                  {logo ? (
                     <Image source={{ uri: logo }} contentFit="contain" cachePolicy="disk" transition={180} style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: colors.background }} />
-                ) : (
-                  <View style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
-                    <Ionicons name="tv-outline" size={20} color={colors.primary} />
+                  ) : (
+                    <View style={{ width: 48, height: 48, borderRadius: 12, backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
+                      <Ionicons name="tv-outline" size={20} color={colors.primary} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>
+                      {channel.name || channel.title || channel.slug || 'Live channel'}
+                    </Text>
+                    <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 4 }}>
+                      {channel.category || channel.genre || 'Live TV'}
+                    </Text>
                   </View>
-                )}
-                <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>
-                    {channel.name || channel.title || channel.slug || 'Live channel'}
-                  </Text>
-                  <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 4 }}>
-                    {channel.category || channel.genre || 'Live TV'}
-                  </Text>
-                </View>
-                <Ionicons name="play-circle" size={26} color={colors.primary} />
-              </Pressable>
+                  <Ionicons name="play-circle" size={26} color={colors.primary} />
+                </Pressable>
+                <Pressable
+                  onPress={() => toggleFavorite(channel)}
+                  disabled={!channelId || !favoritesReady}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isFavorite, disabled: !channelId || !favoritesReady }}
+                  accessibilityLabel={`${isFavorite ? 'Remove' : 'Save'} ${channelName} ${isFavorite ? 'from' : 'to'} saved channels`}
+                  testID={`pluto-favorite-${channelId || index}`}
+                  style={{ width: 42, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12, opacity: favoritesReady && channelId ? 1 : 0.55 }}
+                >
+                  <Ionicons name={isFavorite ? 'heart' : 'heart-outline'} size={20} color={isFavorite ? colors.primary : colors.mutedForeground} />
+                </Pressable>
+              </View>
             </Animated.View>
           );
         })}

@@ -29,6 +29,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { useColors } from '@/hooks/useColors';
 import { getStreams, Movie, verifyPluto } from '@/lib/providers';
 import { userSafeErrorMessage } from '@/lib/userErrors';
+import { shouldShowBufferingIndicator } from '@/lib/playerBuffering';
 import { useDownloads } from '@/lib/Downloads';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -606,7 +607,14 @@ export default function Player() {
   ).values()];
   const progress = duration > 0 && Number.isFinite(duration) ? Math.min(1, currentTime / duration) : 0;
   const bufferedProgress = duration > 0 && Number.isFinite(duration) ? Math.min(1, bufferedTime / duration) : 0;
-  const isBuffering = !!url && (playerStatus === 'loading' || playerStatus === 'idle') && !failure;
+  const isBuffering = shouldShowBufferingIndicator({
+    url,
+    status: playerStatus,
+    failure,
+    playing,
+    currentTime,
+    duration,
+  });
   const activeCaption = getActiveCaption(subtitleSelection, captions, currentTime, captionSelection);
   const showSubtitleLoading = subtitleSelection.source === 'local' || subtitleSelection.source === 'url' || subtitleSelection.source === 'provider'
     ? subtitleLoading

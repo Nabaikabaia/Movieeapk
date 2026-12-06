@@ -37,6 +37,24 @@ loaded.require = (request) => {
 loaded._compile(compiled, filename);
 const { getPluto, verifyPluto } = loaded.exports;
 
+const favoritesPath = path.join(projectDir, 'lib', 'plutoChannelFavorites.ts');
+const favoritesCompiled = ts.transpileModule(readFileSync(favoritesPath, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const favoritesFilename = path.join(tempDir, 'plutoChannelFavorites.cjs');
+const favoritesModule = new Module(favoritesFilename);
+favoritesModule.filename = favoritesFilename;
+favoritesModule.paths = Module._nodeModulePaths(projectDir);
+favoritesModule._compile(favoritesCompiled, favoritesFilename);
+const {
+  getPlutoChannelKey,
+  loadPlutoFavoriteIds,
+  parsePlutoFavoriteIds,
+  PLUTO_CHANNEL_FAVORITES_KEY,
+  savePlutoFavoriteIds,
+  togglePlutoFavoriteIds,
+} = favoritesModule.exports;
+
 const response = (payload, status = 200) => ({
   ok: status >= 200 && status < 300,
   status,
@@ -76,6 +94,36 @@ try {
     globalThis.fetch = originalFetch;
   }
 
+  assert.equal(getPlutoChannelKey({ id: 42, slug: 'news' }), '42', 'channel ids should remain stable when the API uses numeric ids');
+  assert.equal(getPlutoChannelKey({ name: 'World News' }), 'World News', 'channel names should be the last stable-key fallback');
+  assert.equal(PLUTO_CHANNEL_FAVORITES_KEY, 'moviehub-pluto-channel-favorites-v1');
+  assert.deepEqual(parsePlutoFavoriteIds(JSON.stringify(['news', 'sports', 'news', 7])), ['news', 'sports'],
+    'saved ids should reload as unique string keys');
+  assert.deepEqual(togglePlutoFavoriteIds(['news'], 'sports'), ['sports', 'news'],
+    'saving a channel should place it first');
+  assert.deepEqual(togglePlutoFavoriteIds(['news', 'sports'], 'news'), ['sports'],
+    'unsaving a channel should remove only that id');
+  assert.deepEqual(parsePlutoFavoriteIds('invalid storage'), [], 'corrupt favorite storage should not crash Pluto browsing');
+  const persistedValues = new Map();
+  const favoriteStorage = {
+    getItem: async (key) => persistedValues.get(key) ?? null,
+    setItem: async (key, value) => { persistedValues.set(key, value); },
+  };
+  const firstLoad = await loadPlutoFavoriteIds(favoriteStorage);
+  await savePlutoFavoriteIds(favoriteStorage, togglePlutoFavoriteIds(firstLoad, 'news'));
+  await savePlutoFavoriteIds(favoriteStorage, togglePlutoFavoriteIds(
+    await loadPlutoFavoriteIds(favoriteStorage),
+    'sports',
+  ));
+  assert.deepEqual(await loadPlutoFavoriteIds(favoriteStorage), ['sports', 'news'],
+    'saved channel ids should survive a simulated app restart');
+  await savePlutoFavoriteIds(favoriteStorage, togglePlutoFavoriteIds(
+    await loadPlutoFavoriteIds(favoriteStorage),
+    'news',
+  ));
+  assert.deepEqual(await loadPlutoFavoriteIds(favoriteStorage), ['sports'],
+    'removing a channel should persist across a simulated restart');
+
   const plutoScreen = readFileSync(path.join(projectDir, 'app/(tabs)/pluto.tsx'), 'utf8');
   const player = readFileSync(path.join(projectDir, 'app/player.tsx'), 'utf8');
   assert.match(plutoScreen, /channelId: id, kind: 'pluto', live: '1'/,
@@ -86,8 +134,16 @@ try {
     'retrying a failed live stream should request a fresh feed');
   assert.match(player, /This live channel could not be played/,
     'failed playback should show a readable message instead of stream details');
+  assert.match(plutoScreen, /loadPlutoFavoriteIds\(AsyncStorage\)/,
+    'saved channels should load from persistent local storage');
+  assert.match(plutoScreen, /savePlutoFavoriteIds\(AsyncStorage, next\)/,
+    'saving and removing channels should persist locally');
+  assert.match(plutoScreen, /favoriteIds\.includes\(getPlutoChannelKey\(channel\)\)/,
+    'the saved-only filter should use stable API channel ids');
+  assert.match(plutoScreen, /accessibilityLabel=\{`\$\{isFavorite \? 'Remove' : 'Save'\}/,
+    'favorite controls should explain their current action to assistive technology');
 
-  console.log('Pluto checks passed: channel filtering, selection routing, feed verification, failure messages, and fresh-feed retry.');
+  console.log('Pluto checks passed: live channel filtering, player routing and retry, saved-channel persistence helpers, and saved-only filtering.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

@@ -24,14 +24,23 @@ export function createThumbnailExtractor(
   let activeJobs = 0;
   const waiters: Array<() => void> = [];
 
+  function acquireSlot(): Promise<void> | undefined {
+    if (activeJobs < 2) {
+      activeJobs++;
+      return undefined;
+    }
+    return new Promise<void>((resolve) => waiters.push(resolve));
+  }
+
   async function withLimit<T>(job: () => Promise<T>): Promise<T> {
-    if (activeJobs >= 2) await new Promise<void>((resolve) => waiters.push(resolve));
-    activeJobs++;
+    const slot = acquireSlot();
+    if (slot) await slot;
     try {
       return await job();
     } finally {
-      activeJobs--;
-      waiters.shift()?.();
+      const next = waiters.shift();
+      if (next) next();
+      else activeJobs--;
     }
   }
 

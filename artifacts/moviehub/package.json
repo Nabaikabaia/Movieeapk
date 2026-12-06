@@ -15,6 +15,7 @@
     "test:pluto": "node scripts/test-pluto-flow.mjs",
     "test:retired-live-tv": "node scripts/test-retired-live-tv-navigation.mjs",
     "test:local-video-preview": "node scripts/test-local-video-preview.mjs",
+    "test:player-buffering": "node scripts/test-player-buffering.mjs",
     "test:apk-verifier": "node scripts/test-android-apk-verifier.mjs",
     "test:user-settings-sync": "node --experimental-strip-types scripts/test-user-settings-sync.mjs"
   },

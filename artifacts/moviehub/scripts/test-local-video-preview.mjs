@@ -91,6 +91,50 @@ try {
   assert.ok(stalledPlayer.calls.some(([name]) => name === 'remove-listener'), 'timed-out status listeners should be removed');
   assert.ok(stalledPlayer.calls.some(([name]) => name === 'release'), 'timed-out players should be released');
 
+  const started = [];
+  const gates = new Map();
+  const players = [];
+  let activeExtractions = 0;
+  let maxActiveExtractions = 0;
+  const concurrentExtract = createThumbnailExtractor((uri) => {
+    const player = mockPlayer();
+    player.generateThumbnailsAsync = () => {
+      started.push(uri);
+      activeExtractions++;
+      maxActiveExtractions = Math.max(maxActiveExtractions, activeExtractions);
+      return new Promise((resolve, reject) => {
+        gates.set(uri, (error) => {
+          activeExtractions--;
+          if (error) reject(error);
+          else resolve([{ uri: `file:///thumb-${started.indexOf(uri)}.jpg` }]);
+        });
+      });
+    };
+    players.push(player);
+    return player;
+  }, 'android');
+  const concurrentUris = ['file:///queue-1.mp4', 'file:///queue-2.mp4', 'file:///queue-3.mp4', 'file:///queue-4.mp4'];
+  const concurrentResults = concurrentUris.map(concurrentExtract);
+  const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+  await nextTurn();
+  assert.deepEqual(started, concurrentUris.slice(0, 2), 'only two thumbnail players should start before a slot is released');
+  gates.get(concurrentUris[0])(new Error('first extraction failed'));
+  await nextTurn();
+  await nextTurn();
+  assert.deepEqual(started, concurrentUris.slice(0, 3), 'a queued preview should start when an active extraction fails');
+  gates.get(concurrentUris[1])();
+  await nextTurn();
+  await nextTurn();
+  assert.deepEqual(started, concurrentUris, 'remaining queued previews should continue in order');
+  gates.get(concurrentUris[2])();
+  gates.get(concurrentUris[3])();
+  const concurrentValues = await Promise.all(concurrentResults);
+  assert.equal(maxActiveExtractions, 2, 'the native-player limit should never be exceeded');
+  assert.equal(activeExtractions, 0, 'all extraction slots should be released');
+  assert.equal(concurrentValues[0], null, 'a failed queued preview should use the fallback state');
+  assert.ok(concurrentValues.slice(1).every(Boolean), 'queued previews should complete after another job fails');
+  assert.ok(players.every((player) => player.calls.some(([name]) => name === 'release')), 'every queued player should be released');
+
   let webPlayerCreated = false;
   const webExtract = createThumbnailExtractor(() => {
     webPlayerCreated = true;
@@ -105,6 +149,8 @@ try {
     /thumbnail\?<Image[\s\S]*?:<><Ionicons name="film-outline"[\s\S]*?loading\?'Loading…':'No preview'/,
     'a failed or missing thumbnail should leave the visible film icon and No preview fallback',
   );
+  assert.match(librarySource, /Retry preview for \$\{name\}/, 'a failed thumbnail should expose a preview retry action');
+  assert.match(librarySource, /setAttempt\(value=>value\+1\)/, 'retrying should request a new thumbnail extraction');
   assert.match(librarySource, /<VideoPreview[\s\S]*?onPress=\{\(\)=>open\(video\)\}/, 'the preview play button should open the selected local video');
   assert.match(librarySource, /<Pressable onPress=\{\(\)=>open\(video\)\} style=\{\{flex:1\}\}/, 'the local video row should remain playable independently of its thumbnail');
   assert.match(librarySource, /const open=\(video:LocalVideo\)=>r\.push\(\{pathname:'\/player',params:\{title:video\.name,url:video\.uri,local:'1'\}\}\)/);
