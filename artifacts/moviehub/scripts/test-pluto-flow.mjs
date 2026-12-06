@@ -35,7 +35,7 @@ loaded.require = (request) => {
   return originalRequire(request);
 };
 loaded._compile(compiled, filename);
-const { getPluto, verifyPluto } = loaded.exports;
+const { getPluto, getPlutoGuide, verifyPluto } = loaded.exports;
 
 const favoritesPath = path.join(projectDir, 'lib', 'plutoChannelFavorites.ts');
 const favoritesCompiled = ts.transpileModule(readFileSync(favoritesPath, 'utf8'), {
@@ -91,6 +91,46 @@ try {
       'the second Pluto server should supply channels when the primary is unavailable');
     assert.match(fallbackCalls[0], /pluto-primary\.example\.test\/channels$/);
     assert.match(fallbackCalls[1], /pluto-fallback\.example\.test\/channels$/);
+
+    const now = Date.now();
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /\/guide\?hours=6$/);
+      return response({
+        channels: [{
+          name: 'World News',
+          slug: 'world-news',
+          timelines: [
+            { title: 'Current Bulletin', start: new Date(now - 15 * 60_000).toISOString(), stop: new Date(now + 15 * 60_000).toISOString() },
+            { title: 'Evening Report', start: new Date(now + 15 * 60_000).toISOString(), stop: new Date(now + 45 * 60_000).toISOString() },
+          ],
+        }],
+      });
+    };
+    const guide = await getPlutoGuide();
+    assert.equal(guide['world-news'].current.title, 'Current Bulletin',
+      'the guide should identify the programme airing now');
+    assert.equal(guide['world-news'].upcoming.title, 'Evening Report',
+      'the guide should identify the next programme');
+    assert.equal(guide['world news'].upcoming.title, 'Evening Report',
+      'the guide should also support matching by channel name');
+
+    const guideFallbackCalls = [];
+    globalThis.fetch = async (url) => {
+      guideFallbackCalls.push(String(url));
+      return String(url).includes('pluto-primary.example.test')
+        ? response({}, 502)
+        : response({ channels: [{ slug: 'fallback-guide', timelines: [
+          { title: 'Fallback Show', start: new Date(now - 60_000).toISOString(), stop: new Date(now + 60_000).toISOString() },
+        ] }] });
+    };
+    assert.equal((await getPlutoGuide())['fallback-guide'].current.title, 'Fallback Show',
+      'guide data should retry against the fallback server');
+    assert.match(guideFallbackCalls[0], /pluto-primary\.example\.test\/guide\?hours=6$/);
+    assert.match(guideFallbackCalls[1], /pluto-fallback\.example\.test\/guide\?hours=6$/);
+
+    globalThis.fetch = async () => { throw new Error('guide unavailable'); };
+    assert.deepEqual(await getPlutoGuide(), {},
+      'an unavailable optional guide should return no guide entries rather than throw');
 
     globalThis.fetch = async (url) => {
       assert.match(String(url), /verify\?id=channel%20one$/);
@@ -176,6 +216,12 @@ try {
     'the saved-only filter should use stable API channel ids');
   assert.match(plutoScreen, /getPlutoPlaybackId\(channel\)/,
     'playback should require an id supplied by the channel service');
+  assert.match(plutoScreen, /queryKey: \['pluto', 'guide'\], queryFn: getPlutoGuide/,
+    'guide loading should be independent from channel loading');
+  assert.match(plutoScreen, /Now · /,
+    'channel cards should display the currently airing programme when available');
+  assert.match(plutoScreen, /Up next · /,
+    'channel cards should display the upcoming programme when available');
   assert.match(plutoScreen, /Stream unavailable/,
     'channels without a valid stream id should not look playable');
   assert.match(plutoScreen, /did not include playable stream IDs/,

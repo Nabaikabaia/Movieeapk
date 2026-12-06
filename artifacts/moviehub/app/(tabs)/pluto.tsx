@@ -9,7 +9,7 @@ import { FadeInDown } from 'react-native-reanimated';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
-import { getPluto } from '@/lib/providers';
+import { getPluto, getPlutoGuide, type PlutoChannelGuide } from '@/lib/providers';
 import {
   getPlutoChannelKey,
   getPlutoPlaybackId,
@@ -33,7 +33,9 @@ export default function PlutoTV() {
   const favoriteWriteRef = useRef(0);
   const favoriteStorageQueueRef = useRef<Promise<void>>(Promise.resolve());
   const query = useQuery({ queryKey: ['pluto', 'channels'], queryFn: getPluto, staleTime: 300_000 });
+  const guideQuery = useQuery({ queryKey: ['pluto', 'guide'], queryFn: getPlutoGuide, staleTime: 60_000, retry: false });
   const channels: any[] = query.data || [];
+  const guideByChannel = guideQuery.data || {};
 
   useEffect(() => {
     let active = true;
@@ -171,6 +173,13 @@ export default function PlutoTV() {
           const playbackId = getPlutoPlaybackId(channel);
           const channelName = channel.name || channel.title || channel.slug || 'live channel';
           const isFavorite = !!channelId && favoriteIds.includes(channelId);
+          const guideKey = String(channel.slug || channel.name || channel.title || '').trim().toLowerCase();
+          const guide: PlutoChannelGuide | undefined = guideByChannel[guideKey] ||
+            (channel.number !== undefined ? guideByChannel[`number:${channel.number}`] : undefined);
+          const currentProgram = guide?.current;
+          const upcomingProgram = guide?.upcoming;
+          const programLabel = (label: string, program: NonNullable<PlutoChannelGuide['current']>) =>
+            `${label}: ${program.title}${program.episode ? ` · ${program.episode}` : ''}`;
           return (
             <Animated.View key={channelId || index} entering={FadeInDown.delay(Math.min(index, 8) * 20).duration(300)}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 8, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
@@ -179,7 +188,11 @@ export default function PlutoTV() {
                   disabled={!playbackId}
                   accessibilityRole="button"
                   accessibilityState={{ disabled: !playbackId }}
-                  accessibilityLabel={playbackId ? `Play ${channelName}` : `Stream unavailable for ${channelName}`}
+                  accessibilityLabel={[
+                    playbackId ? `Play ${channelName}` : `Stream unavailable for ${channelName}`,
+                    currentProgram ? programLabel('Now', currentProgram) : '',
+                    upcomingProgram ? programLabel('Up next', upcomingProgram) : '',
+                  ].filter(Boolean).join('. ')}
                   testID={`pluto-channel-${channelId || index}`}
                   style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 4, opacity: playbackId ? 1 : 0.68 }}
                 >
@@ -197,6 +210,18 @@ export default function PlutoTV() {
                     <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 11, marginTop: 4 }}>
                       {playbackId ? (channel.category || channel.genre || 'Live TV') : 'Stream unavailable'}
                     </Text>
+                    {currentProgram ? (
+                      <Text numberOfLines={1} style={{ color: colors.foreground, fontSize: 10, lineHeight: 14, marginTop: 5 }}>
+                        <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold' }}>Now · </Text>
+                        {currentProgram.title}{currentProgram.episode ? ` · ${currentProgram.episode}` : ''}
+                      </Text>
+                    ) : null}
+                    {upcomingProgram ? (
+                      <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 14, marginTop: 2 }}>
+                        <Text style={{ fontFamily: 'Outfit_600SemiBold' }}>Up next · </Text>
+                        {upcomingProgram.title}{upcomingProgram.episode ? ` · ${upcomingProgram.episode}` : ''}
+                      </Text>
+                    ) : null}
                   </View>
                   <Ionicons name={playbackId ? 'play-circle' : 'alert-circle-outline'} size={26} color={playbackId ? colors.primary : colors.mutedForeground} />
                 </Pressable>

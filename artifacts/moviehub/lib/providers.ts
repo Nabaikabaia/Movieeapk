@@ -371,6 +371,68 @@ export async function getPluto() {
   }
   throw new Error('Pluto TV channels could not be loaded. Check your connection and try again.');
 }
+export type PlutoGuideProgram = {
+  title: string;
+  episode?: string;
+  start: string;
+  stop: string;
+};
+export type PlutoChannelGuide = {
+  current?: PlutoGuideProgram;
+  upcoming?: PlutoGuideProgram;
+};
+export async function getPlutoGuide(): Promise<Record<string, PlutoChannelGuide>> {
+  const now = Date.now();
+  for (const endpoint of PLUTO_API_BASES) {
+    try {
+      const payload = await safe(`${endpoint}/guide?hours=6`, undefined, 9000);
+      const channels = Array.isArray(payload.channels)
+        ? payload.channels
+        : Array.isArray(payload.data?.channels)
+          ? payload.data.channels
+          : [];
+      if (!channels.length) continue;
+
+      const guideByChannel: Record<string, PlutoChannelGuide> = {};
+      for (const channel of channels) {
+        const programs = (Array.isArray(channel?.timelines) ? channel.timelines : [])
+          .map((program: any) => ({
+            title: String(program?.title || program?.name || '').trim(),
+            episode: String(program?.episode?.name || '').trim() || undefined,
+            start: String(program?.start || ''),
+            stop: String(program?.stop || ''),
+            startTime: Date.parse(String(program?.start || '')),
+            stopTime: Date.parse(String(program?.stop || '')),
+          }))
+          .filter((program: any) =>
+            program.title &&
+            Number.isFinite(program.startTime) &&
+            Number.isFinite(program.stopTime) &&
+            program.stopTime > program.startTime,
+          )
+          .sort((a: any, b: any) => a.startTime - b.startTime);
+        const current = programs.find((program: any) => program.startTime <= now && program.stopTime > now);
+        const upcoming = programs.find((program: any) => program.startTime > now);
+        if (!current && !upcoming) continue;
+
+        const channelGuide = {
+          ...(current ? { current: { title: current.title, episode: current.episode, start: current.start, stop: current.stop } } : {}),
+          ...(upcoming ? { upcoming: { title: upcoming.title, episode: upcoming.episode, start: upcoming.start, stop: upcoming.stop } } : {}),
+        };
+        const keys = [
+          String(channel?.slug || '').trim().toLowerCase(),
+          String(channel?.name || '').trim().toLowerCase(),
+        ].filter(Boolean);
+        if (channel?.number !== undefined && channel?.number !== null) keys.push(`number:${channel.number}`);
+        for (const key of keys) guideByChannel[key] = channelGuide;
+      }
+      return guideByChannel;
+    } catch {
+      // Guide data is optional: try the next server, then let channel browsing continue without it.
+    }
+  }
+  return {};
+}
 export async function verifyPluto(id: string) {
   for (const endpoint of PLUTO_API_BASES) {
     try {
