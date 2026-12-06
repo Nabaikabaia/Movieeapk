@@ -8,6 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useQueries } from '@tanstack/react-query';
 import { useColors } from '@/hooks/useColors';
 import AppUpdatesCard from '@/components/AppUpdatesCard';
+import NabeesTechFooter from '@/components/NabeesTechFooter';
 import { GENRES } from '@/lib/catalog';
 import { useDownloads } from '@/lib/Downloads';
 import { useFavorites } from '@/lib/Favorites';
@@ -615,7 +616,7 @@ export default function Me() {
       </View>
 
       <AppUpdatesCard />
-
+      <NabeesTechFooter />
     </ScrollView>
   );
 }

@@ -9,6 +9,7 @@ import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
 import DownloadActionSheet from './DownloadActionSheet';
 import DownloadSelectionSheet from './DownloadSelectionSheet';
+import NabeesTechFooter from './NabeesTechFooter';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { getCompletedLocalFileUri, getCompletedLocalFileUris } from '@/lib/downloadSharing';
 import { getEpisodeIdentity, groupEpisodesBySeries } from '@/lib/downloadEpisodes';
@@ -430,6 +431,7 @@ export default function DownloadsScreen() {
           {series.movies.map(renderItem)}
         </View>
       )}
+      <NabeesTechFooter />
     </ScrollView>
     <DownloadActionSheet
       item={actionItem}

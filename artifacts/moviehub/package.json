@@ -15,6 +15,7 @@
     "test:download-episodes": "node scripts/test-download-episode-navigation.mjs",
     "test:download-variant-labels": "node scripts/test-download-variant-labels.mjs",
     "test:download-selection": "node scripts/test-download-selection.mjs",
+    "test:nabees-tech-footer": "node scripts/test-nabees-tech-footer.mjs",
     "test:search-history": "node --experimental-strip-types scripts/test-search-history.mjs",
     "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:daily-recommendations": "node scripts/test-daily-recommendations.mjs",
