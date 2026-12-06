@@ -390,15 +390,29 @@ export default function MovieDetails() {
       const downloadUrl = stream.downloadUrl || stream.proxyUrl || stream.url;
       if (!downloadUrl) throw new Error('This source does not provide a downloadable file.');
       const audioSuffix = selectedAudioVariantKey === 'auto' ? '' : ` · ${selectedAudioLabel}`;
+      const episodeTitle = isSeries
+        ? activeSeason?.episodes.find((item) => item.number === sourceEpisode)?.title
+          || `Episode ${String(sourceEpisode).padStart(2, '0')}`
+        : '';
+      const mediaTitle = isSeries
+        ? `${title} S${sourceSeason} E${sourceEpisode} · ${episodeTitle}`
+        : title;
       const started = await startDownload(
-        `${title}${audioSuffix} · ${stream.quality}p`,
+        `${mediaTitle}${audioSuffix} · ${stream.quality}p`,
         downloadUrl,
         {
+          ...(isSeries ? {
+            seriesKey: String(subject.subjectId),
+            seriesTitle: title,
+            seriesDetailPath: String(subject.detailPath || detailPath),
+            season: sourceSeason,
+            episode: sourceEpisode,
+            episodeTitle,
+          } : {}),
           posterUrl,
           sourceSubjectId: String(playbackSubject?.subjectId || subject.subjectId),
           sourceDetailPath: String(playbackSubject?.detailPath || detailPath),
-          seriesDetailPath: String(subject.detailPath || detailPath),
-          baseTitle: title,
+          baseTitle: mediaTitle,
           audioVariantKey: selectedAudioVariantKey,
           audioLabel: selectedAudioLabel,
           resolution: normalizeDownloadResolution(stream.quality),
@@ -414,7 +428,7 @@ export default function MovieDetails() {
             playbackSubject || subject,
             sourceSeason,
             sourceEpisode,
-            title,
+            mediaTitle,
           );
           message += savedLanguage
             ? ` ${savedLanguage} subtitles were saved for offline playback.`

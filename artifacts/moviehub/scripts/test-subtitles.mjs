@@ -157,6 +157,9 @@ try {
   const detailsSource = readFileSync(path.join(projectDir, 'app', 'movie.tsx'), 'utf8');
   assert.match(detailsSource, /savePreferredSubtitleForMedia/);
   assert.match(detailsSource, /preferences\.preferredSubtitleLanguage/);
+  assert.match(detailsSource, /seriesKey:\s*String\(subject\.subjectId\)/, 'a directly downloaded episode should keep its series identity');
+  assert.match(detailsSource, /episode:\s*sourceEpisode/, 'a directly downloaded episode should keep its episode number');
+  assert.match(detailsSource, /baseTitle:\s*mediaTitle/, 'offline subtitle lookup should use the actual downloaded episode title');
   const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
   assert.match(seriesSource, /preferences\.preferredSubtitleLanguage/);
 
