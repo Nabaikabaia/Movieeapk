@@ -32,8 +32,10 @@ export const SPORTS_API_BASES = [
   'https://movieapi1.nabeestech.com/sport3',
   'https://movieapi2.nabeestech.com/sport3',
 ] as const;
-// Pluto uses the same ordered primary and fallback servers.
+// Prefer the canonical Pluto API used by Nabees Stream; the Nabees Tech hosts
+// remain fallbacks in case the canonical service is temporarily unavailable.
 export const PLUTO_API_BASES = [
+  'https://movieapi.freesrv.com/pluto',
   'https://movieapi1.nabeestech.com/pluto',
   'https://movieapi2.nabeestech.com/pluto',
 ] as const;

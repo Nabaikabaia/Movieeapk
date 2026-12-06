@@ -9,6 +9,12 @@ import ts from 'typescript';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempDir = mkdtempSync(path.join(os.tmpdir(), 'moviehub-pluto-tests-'));
+const providerConfig = readFileSync(path.join(projectDir, 'lib', 'config.ts'), 'utf8');
+assert.match(
+  providerConfig,
+  /PLUTO_API_BASES\s*=\s*\[\s*'https:\/\/movieapi\.freesrv\.com\/pluto',\s*'https:\/\/movieapi1\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi2\.nabeestech\.com\/pluto'/,
+  'the verified Nabees Stream Pluto API should be primary, with both mirrors retained as fallbacks',
+);
 const require = createRequire(import.meta.url);
 const Module = require('node:module');
 const config = {
@@ -49,6 +55,8 @@ favoritesModule._compile(favoritesCompiled, favoritesFilename);
 const {
   getPlutoChannelKey,
   getPlutoPlaybackId,
+  getPlutoPlaybackTarget,
+  getPlutoPlaybackUrl,
   loadPlutoFavoriteIds,
   parsePlutoFavoriteIds,
   PLUTO_CHANNEL_FAVORITES_KEY,
@@ -197,6 +205,16 @@ try {
     'a real id in the live feed playback URL should be accepted');
   assert.equal(getPlutoPlaybackId({ streamUrl: 'https://provider.example.test/play?id=undefined', slug: 'news' }), '',
     'placeholder ids in generated stream URLs should still be rejected');
+  assert.deepEqual(getPlutoPlaybackTarget({ streamUrl: 'https://provider.example.test/play?id=valid-id' }), { channelId: 'valid-id' },
+    'provider playback URLs with real ids should route through verification');
+  assert.equal(getPlutoPlaybackUrl({ playUrl: 'https://cdn.example.test/live/master.m3u8' }), 'https://cdn.example.test/live/master.m3u8',
+    'a direct provider media URL should be accepted without inventing an id');
+  assert.deepEqual(getPlutoPlaybackTarget({ playUrl: 'https://cdn.example.test/live/master.m3u8' }), { url: 'https://cdn.example.test/live/master.m3u8' },
+    'direct media URLs should open in the player');
+  assert.equal(getPlutoPlaybackUrl({ streamUrl: 'https://provider.example.test/play?id=undefined' }), '',
+    'a provider URL with a placeholder id must not be treated as a direct stream');
+  assert.equal(getPlutoPlaybackTarget({ streamUrl: 'https://provider.example.test/play?id=undefined', slug: 'news' }), undefined,
+    'a placeholder provider URL and a display slug must not create a playable target');
   assert.equal(PLUTO_CHANNEL_FAVORITES_KEY, 'moviehub-pluto-channel-favorites-v1');
   assert.deepEqual(parsePlutoFavoriteIds(JSON.stringify(['news', 'sports', 'news', 7])), ['news', 'sports'],
     'saved ids should reload as unique string keys');
@@ -230,8 +248,8 @@ try {
   assert.match(plutoScreen, /getPlutoCategories/);
   assert.match(plutoScreen, /getPlutoCategory/);
   assert.match(plutoScreen, /pluto-category-/);
-  assert.match(plutoScreen, /channelId: id, kind: 'pluto', live: '1'/,
-    'selecting a channel should route it to the live player');
+  assert.match(plutoScreen, /params: \{ title: channel\.name \|\| channel\.title \|\| 'Pluto TV', \.\.\.playback, kind: 'pluto', live: '1' \}/,
+    'selecting a channel should route its provider ID or direct URL to the live player');
   assert.match(player, /verifyPluto\(String\(params\.channelId\)\)/,
     'the live player should verify the channel before playback');
   assert.match(player, /setPlutoRetry\(\(attempt\) => attempt \+ 1\)/,
@@ -246,8 +264,10 @@ try {
     'saving and removing channels should persist locally');
   assert.match(plutoScreen, /favoriteIds\.includes\(getPlutoChannelKey\(channel\)\)/,
     'the saved-only filter should use stable API channel ids');
-  assert.match(plutoScreen, /getPlutoPlaybackId\(channel\)/,
-    'playback should require an id supplied by the channel service');
+  assert.match(plutoScreen, /getPlutoPlaybackTarget\(channel\)/,
+    'playback should require a target supplied by the channel service');
+  assert.doesNotMatch(plutoScreen, /categoriesQuery\.data \|\| \[\]\)\.filter\(\(category\) => category\.channelCount > 0\)/,
+    'API-provided categories should remain visible when the provider reports zero counts');
   assert.match(plutoScreen, /queryKey: \['pluto', 'guide'\], queryFn: getPlutoGuide/,
     'guide loading should be independent from channel loading');
   assert.match(plutoScreen, /Now · /,
@@ -256,8 +276,8 @@ try {
     'channel cards should display the upcoming programme when available');
   assert.match(plutoScreen, /Stream unavailable/,
     'channels without a valid stream id should not look playable');
-  assert.match(plutoScreen, /did not include playable stream IDs/,
-    'the channel list should explain when the provider omits all playable ids');
+  assert.match(plutoScreen, /no valid playback IDs or direct media URLs/,
+    'the channel list should explain when the provider omits all usable playback targets');
   assert.match(plutoScreen, /accessibilityLabel=\{`\$\{isFavorite \? 'Remove' : 'Save'\}/,
     'favorite controls should explain their current action to assistive technology');
 

@@ -34,6 +34,28 @@ export function getPlutoPlaybackId(channel: any): string {
   return '';
 }
 
+export function getPlutoPlaybackUrl(channel: any): string {
+  for (const value of [channel?.streamUrl, channel?.stream_url, channel?.playUrl, channel?.play_url]) {
+    if (typeof value !== 'string') continue;
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
+      if (url.username || url.password || url.searchParams.has('id')) continue;
+      return url.toString();
+    } catch {
+      // Ignore malformed provider links rather than constructing a URL.
+    }
+  }
+  return '';
+}
+
+export function getPlutoPlaybackTarget(channel: any): { channelId?: string; url?: string } | undefined {
+  const channelId = getPlutoPlaybackId(channel);
+  if (channelId) return { channelId };
+  const url = getPlutoPlaybackUrl(channel);
+  return url ? { url } : undefined;
+}
+
 export function parsePlutoFavoriteIds(value: string | null): string[] {
   if (!value) return [];
   try {
