@@ -22,6 +22,7 @@ function loadTypeScriptModule(filename) {
 try {
   const {
     adjustSubtitleFontSize,
+    adjustSubtitleOffset,
     detectSubtitleFormat,
     findPreferredSubtitle,
     getSubtitleMediaKey,
@@ -89,18 +90,23 @@ try {
   let selected = selectProviderSubtitles('https://provider.example/en.vtt', 'English');
   assert.equal(selected.source, 'provider');
   assert.equal(getActiveCaption(selected, [cue], 2, selected), cue.text);
+  assert.equal(getActiveCaption(selected, [cue], 0.5, selected, -0.5), cue.text, 'live provider captions should respond to earlier timing adjustments');
   const providerSelection = selected;
 
   selected = selectLocalSubtitles('00:00:01,000 --> 00:00:03,000\nLocal caption', 'captions.srt');
   assert.equal(selected.source, 'local');
   assert.equal(getActiveCaption(selected, [cue], 2, providerSelection), undefined, 'provider cues must disappear as soon as a local file is selected');
   assert.equal(getActiveCaption(selected, [cue], 2, selected), cue.text, 'local cues should display for their selected file');
+  assert.equal(getActiveCaption(selected, [cue], 3.5, selected, 0.5), cue.text, 'saved and imported SRT/WebVTT captions should respond to later timing adjustments');
   const localSelection = selected;
 
   selected = selectUrlSubtitles('https://captions.example/movie.vtt', 'captions.example');
   assert.equal(selected.source, 'url');
   assert.equal(getActiveCaption(selected, [cue], 2, localSelection), undefined, 'local cues must disappear as soon as a URL is selected');
   assert.equal(getActiveCaption(selected, [cue], 2, selected), cue.text, 'URL cues should display after loading');
+  assert.equal(getActiveCaption(selected, [cue], 0.5, selected, -0.5), cue.text, 'negative offsets should show captions earlier');
+  assert.equal(getActiveCaption(selected, [cue], 3.5, selected, 0.5), cue.text, 'positive offsets should show captions later');
+  assert.equal(getActiveCaption(selected, [cue], 2, localSelection, 1), undefined, 'timing changes must not reveal stale captions from a previous selection');
 
   selected = selectSubtitlesOff();
   assert.deepEqual(selected, { source: 'off' });
@@ -113,6 +119,11 @@ try {
   assert.equal(adjustSubtitleFontSize(28, 1), 28, 'increasing at the maximum must stay within the supported range');
   assert.equal(adjustSubtitleFontSize(17, -1), 16);
   assert.equal(adjustSubtitleFontSize(17, 1), 18);
+  assert.equal(adjustSubtitleOffset(0, -1), -0.5);
+  assert.equal(adjustSubtitleOffset(0, 1), 0.5);
+  assert.equal(adjustSubtitleOffset(10, 1), 10, 'subtitle timing must stay within the positive bound');
+  assert.equal(adjustSubtitleOffset(-10, -1), -10, 'subtitle timing must stay within the negative bound');
+  assert.equal(adjustSubtitleOffset(Number.NaN, 1), 0.5, 'invalid timing values should recover from zero');
   assert.deepEqual(SUBTITLE_COLORS.map(({ value }) => value), ['#ffffff', '#ffe66d', '#8be9fd']);
   assert.deepEqual(SUBTITLE_POSITIONS, ['bottom', 'middle', 'top']);
   assert.equal(getSubtitleMediaKey('movie-42', 'movie', 0, 0), 'movie:movie-42');
@@ -136,6 +147,7 @@ try {
     'selectUrlSubtitles',
     'selectSubtitlesOff',
     'getActiveCaption',
+    'adjustSubtitleOffset',
     'adjustSubtitleFontSize',
   ]) {
     assert.match(playerSource, new RegExp(`\\b${helper}\\(`), `player should use the tested ${helper} behavior`);
@@ -143,6 +155,10 @@ try {
   assert.match(playerSource, /SUBTITLE_COLORS\.map/);
   assert.match(playerSource, /SUBTITLE_POSITIONS\.map/);
   assert.match(playerSource, /testID="player-subtitles"/, 'the player should expose a direct subtitle control');
+  assert.match(playerSource, /testID="subtitle-timing-earlier"/);
+  assert.match(playerSource, /testID="subtitle-timing-later"/);
+  assert.match(playerSource, /testID="subtitle-timing-reset"/);
+  assert.match(playerSource, /subtitleOffsetSeconds,\s*\)/, 'caption timing should be updated during rendering without replacing the video');
   assert.match(playerSource, /testID={`save-subtitle-\$\{index\}`}/, 'provider tracks should be downloadable from the player');
   assert.match(playerSource, /testID={`saved-subtitle-\$\{file\.id\}`}/, 'saved tracks should remain selectable offline');
   assert.match(playerSource, /setPreferredSubtitleLanguage\(language\)/, 'subtitle language preference should persist for future downloads');
@@ -166,7 +182,7 @@ try {
   const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
   assert.match(seriesSource, /preferences\.preferredSubtitleLanguage/);
 
-  console.log('Subtitle checks passed: SRT/WebVTT parsing, offline association, provider downloads, preferred-language matching, and in-place playback switching.');
+  console.log('Subtitle checks passed: SRT/WebVTT parsing, offline association, provider downloads, timing adjustment, preferred-language matching, and in-place playback switching.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

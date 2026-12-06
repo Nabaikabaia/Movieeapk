@@ -34,6 +34,7 @@ import { shouldShowBufferingIndicator } from '@/lib/playerBuffering';
 import { useDownloads } from '@/lib/Downloads';
 import { useQuery } from '@tanstack/react-query';
 import {
+  adjustSubtitleOffset,
   adjustSubtitleFontSize,
   findPreferredSubtitle,
   getSubtitleMediaKey,
@@ -202,6 +203,7 @@ export default function Player() {
   const [subtitleUrlInput, setSubtitleUrlInput] = useState('');
   const [subtitleUrlError, setSubtitleUrlError] = useState('');
   const [subtitleFontSize, setSubtitleFontSize] = useState(17);
+  const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0);
   const [subtitleColor, setSubtitleColor] = useState('#ffffff');
   const [subtitlePosition, setSubtitlePosition] = useState<SubtitlePosition>('bottom');
   const [orientationSupported, setOrientationSupported] = useState(false);
@@ -674,7 +676,16 @@ export default function Player() {
     currentTime,
     duration,
   });
-  const activeCaption = getActiveCaption(subtitleSelection, captions, currentTime, captionSelection);
+  const activeCaption = getActiveCaption(
+    subtitleSelection,
+    captions,
+    currentTime,
+    captionSelection,
+    subtitleOffsetSeconds,
+  );
+  const canAdjustSubtitleOffset = subtitleSelection.source === 'local'
+    || subtitleSelection.source === 'provider'
+    || subtitleSelection.source === 'url';
   const showSubtitleLoading = subtitleSelection.source === 'local' || subtitleSelection.source === 'url' || subtitleSelection.source === 'provider'
     ? subtitleLoading
     : false;
@@ -1429,6 +1440,49 @@ export default function Player() {
 
                 <Text style={styles.settingSection}>SUBTITLE STYLE</Text>
                 <Text style={styles.settingsHint}>Style controls apply to imported and URL captions. Embedded tracks use native formatting.</Text>
+                <View style={styles.subtitleStyleRow}>
+                  <Text style={styles.settingOptionLabel}>Caption timing</Text>
+                  <View style={styles.subtitleSizeControl}>
+                    <Pressable
+                      onPress={() => setSubtitleOffsetSeconds((offset) => adjustSubtitleOffset(offset, -1))}
+                      disabled={!canAdjustSubtitleOffset}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show captions earlier"
+                      testID="subtitle-timing-earlier"
+                      style={[styles.subtitleStyleButton, !canAdjustSubtitleOffset && styles.disabledControl]}
+                    >
+                      <Ionicons name="remove" size={16} color="#fff" />
+                    </Pressable>
+                    <Text style={styles.subtitleSizeValue}>
+                      {subtitleOffsetSeconds > 0 ? '+' : ''}{subtitleOffsetSeconds.toFixed(1)}s
+                    </Text>
+                    <Pressable
+                      onPress={() => setSubtitleOffsetSeconds((offset) => adjustSubtitleOffset(offset, 1))}
+                      disabled={!canAdjustSubtitleOffset}
+                      accessibilityRole="button"
+                      accessibilityLabel="Show captions later"
+                      testID="subtitle-timing-later"
+                      style={[styles.subtitleStyleButton, !canAdjustSubtitleOffset && styles.disabledControl]}
+                    >
+                      <Ionicons name="add" size={16} color="#fff" />
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setSubtitleOffsetSeconds(0)}
+                      disabled={!canAdjustSubtitleOffset || subtitleOffsetSeconds === 0}
+                      accessibilityRole="button"
+                      accessibilityLabel="Reset caption timing"
+                      testID="subtitle-timing-reset"
+                      style={[styles.subtitleStyleButton, (!canAdjustSubtitleOffset || subtitleOffsetSeconds === 0) && styles.disabledControl]}
+                    >
+                      <Ionicons name="refresh" size={15} color="#fff" />
+                    </Pressable>
+                  </View>
+                </View>
+                <Text style={styles.settingsHint}>
+                  {canAdjustSubtitleOffset
+                    ? 'Adjusts SRT and WebVTT captions in half-second steps without interrupting playback.'
+                    : 'Timing adjustment is available for SRT and WebVTT captions.'}
+                </Text>
                 <View style={styles.subtitleStyleRow}>
                   <Text style={styles.settingOptionLabel}>Text size</Text>
                   <View style={styles.subtitleSizeControl}>

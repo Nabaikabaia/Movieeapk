@@ -9,6 +9,8 @@ export type SubtitleSelection =
 
 export const SUBTITLE_FONT_SIZE_MIN = 12;
 export const SUBTITLE_FONT_SIZE_MAX = 28;
+export const SUBTITLE_OFFSET_STEP_SECONDS = 0.5;
+export const SUBTITLE_OFFSET_LIMIT_SECONDS = 10;
 export const SUBTITLE_COLORS = [
   { label: 'White', value: '#ffffff' },
   { label: 'Yellow', value: '#ffe66d' },
@@ -19,6 +21,11 @@ export type SubtitlePosition = (typeof SUBTITLE_POSITIONS)[number];
 
 export function adjustSubtitleFontSize(current: number, change: number): number {
   return Math.max(SUBTITLE_FONT_SIZE_MIN, Math.min(SUBTITLE_FONT_SIZE_MAX, current + change));
+}
+
+export function adjustSubtitleOffset(current: number, change: number): number {
+  const next = (Number.isFinite(current) ? current : 0) + change * SUBTITLE_OFFSET_STEP_SECONDS;
+  return Math.max(-SUBTITLE_OFFSET_LIMIT_SECONDS, Math.min(SUBTITLE_OFFSET_LIMIT_SECONDS, next));
 }
 
 export function selectSubtitlesOff(): SubtitleSelection {
@@ -100,12 +107,14 @@ export function getActiveCaption(
   cues: CaptionCue[],
   currentTime: number,
   cuesForSelection: SubtitleSelection | null,
+  offsetSeconds = 0,
 ): string | undefined {
   if (selection.source !== 'local' && selection.source !== 'url' && selection.source !== 'provider') {
     return undefined;
   }
   if (cuesForSelection !== selection) return undefined;
-  return cues.find((cue) => currentTime >= cue.start && currentTime <= cue.end)?.text;
+  const captionTime = currentTime - (Number.isFinite(offsetSeconds) ? offsetSeconds : 0);
+  return cues.find((cue) => captionTime >= cue.start && captionTime <= cue.end)?.text;
 }
 
 function secondsFromTimestamp(value: string): number | null {
