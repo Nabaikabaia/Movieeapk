@@ -169,11 +169,11 @@ export default function DownloadSeriesScreen() {
                           <Pressable onPress={() => void pause(item.id)} accessibilityRole="button" accessibilityLabel={`Pause ${identity?.episodeTitle || item.title}`} testID={`series-pause-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="pause-circle" size={25} color={colors.foreground} />
                           </Pressable>
-                        ) : item.state === 'paused' || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported) ? (
+                        ) : (item.state === 'paused' && !item.resumeUnsupported) || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported) ? (
                           <Pressable onPress={() => void resume(item.id)} accessibilityRole="button" accessibilityLabel={`Resume ${identity?.episodeTitle || item.title}`} testID={`series-resume-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="play-circle" size={25} color={colors.primary} />
                           </Pressable>
-                        ) : item.state === 'error' || item.state === 'cancelled' ? (
+                        ) : item.state === 'error' || item.state === 'cancelled' || (item.state === 'paused' && item.resumeUnsupported) ? (
                           <Pressable onPress={() => void retry(item.id)} accessibilityRole="button" accessibilityLabel={`${item.resumeUnsupported || item.bytes > 0 ? 'Restart' : 'Retry'} ${identity?.episodeTitle || item.title}`} testID={`series-retry-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="refresh-circle" size={25} color={colors.primary} />
                           </Pressable>

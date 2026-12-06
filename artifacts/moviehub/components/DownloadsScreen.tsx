@@ -128,12 +128,12 @@ export default function DownloadsScreen() {
         <Ionicons name="pause" size={17} color={colors.foreground} />
       </Pressable>
     );
-    if (item.state === 'paused' || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported)) return (
+    if ((item.state === 'paused' && !item.resumeUnsupported) || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported)) return (
       <Pressable onPress={() => void resume(item.id)} accessibilityRole="button" accessibilityLabel={`Resume ${item.title}`} testID={`resume-${item.id}`} style={styles.iconButton}>
         <Ionicons name="play" size={17} color={colors.primary} />
       </Pressable>
     );
-    if (item.state === 'error' || item.state === 'cancelled') return (
+    if (item.state === 'error' || item.state === 'cancelled' || (item.state === 'paused' && item.resumeUnsupported)) return (
       <Pressable onPress={() => void retry(item.id)} accessibilityRole="button" accessibilityLabel={`${item.resumeUnsupported || item.bytes > 0 ? 'Restart' : 'Retry'} ${item.title}`} testID={`retry-${item.id}`} style={styles.iconButton}>
         <Ionicons name="refresh" size={17} color={colors.primary} />
       </Pressable>

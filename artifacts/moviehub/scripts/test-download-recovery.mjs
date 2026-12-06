@@ -131,6 +131,10 @@ try {
     'raw download errors must not leak provider addresses into stored UI state');
   assert.match(downloadsScreen, /<DownloadActionSheet/);
   assert.match(seriesScreen, /<DownloadActionSheet/);
+  assert.match(downloadsScreen, /item\.state === 'paused' && !item\.resumeUnsupported/,
+    'a partial file that cannot resume should not show a Resume action');
+  assert.match(seriesScreen, /item\.state === 'paused' && !item\.resumeUnsupported/,
+    'series folders should not claim an unsafe partial can resume');
   assert.doesNotMatch(downloadsScreen, /Alert\.alert\(\s*'Delete download\?/);
   assert.doesNotMatch(seriesScreen, /Alert\.alert\(\s*'Delete download\?/);
   assert.match(sheetSource, /<Modal/);
