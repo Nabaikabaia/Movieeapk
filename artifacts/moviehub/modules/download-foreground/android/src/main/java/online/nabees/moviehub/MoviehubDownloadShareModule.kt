@@ -22,7 +22,7 @@ class MoviehubDownloadShareModule(
   @ReactMethod
   fun shareFiles(fileUris: ReadableArray, dialogTitle: String, promise: Promise) {
     try {
-      val activity = currentActivity
+      val activity = context.currentActivity
         ?: throw IllegalStateException("Open Moviehub before sharing downloaded videos.")
       val files = (0 until fileUris.size())
         .mapNotNull { index -> fileUris.getString(index) }
