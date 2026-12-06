@@ -2,3 +2,4 @@
 - [Sports data policy](sports-data-policy.md) — sports content must come from the live API; cached data is only for offline use and must refresh on revisit.
 - [Account sync scope](account-sync-scope.md) — sync selected preferences only; keep media, viewing data, onboarding, and device permissions local.
 - [GitHub push cadence](github-push-cadence.md) — push tested Moviehub code updates to the connected repository as they are completed.
+- [Expo Android download resume safety](expo-android-download-resume.md) — verify HTTP 206 and the exact Content-Range before resuming, because Android otherwise appends ignored-range responses.

@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Sharing from 'expo-sharing';
 import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
+import DownloadActionSheet from './DownloadActionSheet';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { getCompletedLocalFileUri } from '@/lib/downloadSharing';
 import { getEpisodeIdentity, groupEpisodesBySeries } from '@/lib/downloadEpisodes';
@@ -19,7 +20,7 @@ const mb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB`
 function formatTransfer(item: DownloadItem) {
   if (item.state === 'error') return item.error || 'Download failed';
   if (item.state === 'cancelled') return 'Canceled · retry available';
-  if (item.state === 'paused') return 'Paused';
+  if (item.state === 'paused') return item.error || 'Paused';
   if (item.state === 'queued') return 'Waiting to start';
   const bytes = item.total > 0 ? `${mb(item.bytes)} of ${mb(item.total)}` : `${mb(item.bytes)} downloaded`;
   return `${item.state === 'complete' ? 'Ready offline' : 'Downloading'} · ${bytes}`;
@@ -31,6 +32,7 @@ export default function DownloadsScreen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const { items, pause, resume, retry, remove } = useDownloads();
+  const [actionItem, setActionItem] = useState<DownloadItem | null>(null);
   const requestedTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
   const [tab, setTab] = useState<'downloading' | 'downloaded'>(requestedTab === 'downloaded' ? 'downloaded' : 'downloading');
   const activeItems = useMemo(() => items.filter((item) => item.state !== 'complete'), [items]);
@@ -74,12 +76,6 @@ export default function DownloadsScreen() {
     });
   };
 
-  const confirmDelete = (item: DownloadItem) => Alert.alert(
-    'Delete download?',
-    `Remove “${item.title}” and its local file from this device?`,
-    [{ text: 'Keep it', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => void remove(item.id) }],
-  );
-
   const saveToLibrary = async (item: DownloadItem) => {
     try {
       const saved = await saveToDevice(item.localUri || item.uri);
@@ -118,19 +114,7 @@ export default function DownloadsScreen() {
     }
   };
 
-  const openOverflow = (item: DownloadItem) => {
-    const actions: { text: string; style?: 'cancel' | 'destructive'; onPress?: () => void }[] = [];
-    if (item.state === 'complete') {
-      if (Platform.OS === 'android') actions.push({
-          text: 'Share local file',
-          onPress: () => void shareLocalFile(item),
-        });
-      actions.push({ text: 'Save to device library', onPress: () => void saveToLibrary(item) });
-    }
-    actions.push({ text: 'Delete download', style: 'destructive', onPress: () => confirmDelete(item) });
-    actions.push({ text: 'Close', style: 'cancel' });
-    Alert.alert(item.title, 'Manage this offline file', actions);
-  };
+  const openOverflow = (item: DownloadItem) => setActionItem(item);
 
   const bar = (progress: number) => (
     <View style={{ height: 4, borderRadius: 4, overflow: 'hidden', backgroundColor: colors.secondary }}>
@@ -144,13 +128,13 @@ export default function DownloadsScreen() {
         <Ionicons name="pause" size={17} color={colors.foreground} />
       </Pressable>
     );
-    if (item.state === 'paused' || item.state === 'queued') return (
+    if (item.state === 'paused' || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported)) return (
       <Pressable onPress={() => void resume(item.id)} accessibilityRole="button" accessibilityLabel={`Resume ${item.title}`} testID={`resume-${item.id}`} style={styles.iconButton}>
         <Ionicons name="play" size={17} color={colors.primary} />
       </Pressable>
     );
     if (item.state === 'error' || item.state === 'cancelled') return (
-      <Pressable onPress={() => void retry(item.id)} accessibilityRole="button" accessibilityLabel={`Retry ${item.title}`} testID={`retry-${item.id}`} style={styles.iconButton}>
+      <Pressable onPress={() => void retry(item.id)} accessibilityRole="button" accessibilityLabel={`${item.resumeUnsupported || item.bytes > 0 ? 'Restart' : 'Retry'} ${item.title}`} testID={`retry-${item.id}`} style={styles.iconButton}>
         <Ionicons name="refresh" size={17} color={colors.primary} />
       </Pressable>
     );
@@ -231,6 +215,7 @@ export default function DownloadsScreen() {
 
   const currentCount = visibleItems.length;
   return (
+    <>
     <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ paddingTop: insets.top + 14, paddingHorizontal: 18, paddingBottom: 125 }} showsVerticalScrollIndicator={false}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
         <View>
@@ -279,6 +264,15 @@ export default function DownloadsScreen() {
         </View>
       )}
     </ScrollView>
+    <DownloadActionSheet
+      item={actionItem}
+      visible={!!actionItem}
+      onClose={() => setActionItem(null)}
+      onDelete={(item) => void remove(item.id)}
+      onShare={(item) => void shareLocalFile(item)}
+      onSave={(item) => void saveToLibrary(item)}
+    />
+    </>
   );
 }
 

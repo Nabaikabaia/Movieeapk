@@ -108,9 +108,11 @@ try {
   assert.equal(getCompletedLocalFileUri({ state: 'complete', localUri: 'file:///movie.mp4' }, 'android'), 'file:///movie.mp4');
 
   const screenSource = readFileSync(path.join(projectDir, 'components', 'DownloadsScreen.tsx'), 'utf8');
+  const actionSheetSource = readFileSync(path.join(projectDir, 'components', 'DownloadActionSheet.tsx'), 'utf8');
   assert.ok(/getCompletedLocalFileUri\(item, Platform\.OS\)/.test(screenSource), 'share handler must require an eligible local file');
   assert.ok(/Sharing\.shareAsync\(uri,/.test(screenSource), 'share sheet must receive the guarded URI');
-  assert.ok(/if \(item\.state === 'complete'\)[\s\S]*Share local file/.test(screenSource), 'active downloads must not expose the share action');
+  assert.ok(/item\.state === 'complete' && Platform\.OS === 'android' && onShare/.test(actionSheetSource), 'active downloads must not expose the share action');
+  assert.ok(/Share local video/.test(actionSheetSource), 'completed downloads should expose sharing through the custom action sheet');
 
   console.log('Android download checks passed: denied permission and settings recovery, quiet single-notification progress, completion replacement, and completed local-file sharing.');
 } finally {

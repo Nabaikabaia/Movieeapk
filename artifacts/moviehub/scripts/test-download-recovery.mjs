@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+
+const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tempDir = mkdtempSync(path.join(os.tmpdir(), 'moviehub-download-recovery-'));
+
+function loadTypeScriptModule(filename) {
+  const source = readFileSync(path.join(projectDir, 'lib', filename), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const outputPath = path.join(tempDir, filename.replace(/\.ts$/, '.cjs'));
+  writeFileSync(outputPath, compiled);
+  return createRequire(outputPath)(outputPath);
+}
+
+try {
+  const {
+    checkByteRangeSupport,
+    getDownloadNetworkCondition,
+    getNetworkAvailability,
+    isValidRangeResponse,
+    restoreDownloadCheckpoint,
+    shouldAutoResumeDownload,
+  } = loadTypeScriptModule('downloadRecovery.ts');
+  const { userSafeErrorMessage } = loadTypeScriptModule('userErrors.ts');
+
+  assert.equal(getNetworkAvailability({ type: 'NONE', isConnected: false }), 'offline');
+  assert.equal(getNetworkAvailability({ type: 'WIFI', isConnected: true, isInternetReachable: true }), 'online');
+  assert.equal(getDownloadNetworkCondition(
+    { type: 'CELLULAR', isConnected: true, isInternetReachable: true },
+    'wifi',
+  ), 'restricted');
+  assert.equal(getDownloadNetworkCondition(
+    { type: 'CELLULAR', isConnected: true, isInternetReachable: true },
+    'any',
+  ), 'online');
+  assert.equal(getDownloadNetworkCondition({ type: 'NONE', isConnected: false }, 'any'), 'offline');
+
+  assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'network' }), true);
+  assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'policy' }), true);
+  assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'user' }), false);
+  assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'network', resumeUnsupported: true }), false);
+
+  const restoredAndroid = restoreDownloadCheckpoint({
+    id: 'movie-1', state: 'downloading', bytes: 100, uri: 'file:///movie.mp4',
+  }, 'android', 128);
+  assert.equal(restoredAndroid.state, 'paused');
+  assert.equal(restoredAndroid.pauseReason, 'interrupted');
+  assert.equal(restoredAndroid.bytes, 128);
+  assert.equal(restoredAndroid.resumeData, '128',
+    'Android should rebuild the byte offset from its partial file after an app restart');
+  assert.equal(restoredAndroid.resumeUnsupported, false);
+  const restoredIos = restoreDownloadCheckpoint({
+    id: 'movie-2', state: 'downloading', bytes: 128, uri: 'file:///movie.mp4',
+  }, 'ios', 128);
+  assert.equal(restoredIos.state, 'paused');
+  assert.equal(restoredIos.resumeUnsupported, true,
+    'a partial file without native resume data must not be falsely marked resumable');
+
+  assert.equal(isValidRangeResponse(206, 'bytes 128-128/2048', 128), true);
+  assert.equal(isValidRangeResponse(200, 'bytes 128-128/2048', 128), false);
+  assert.equal(isValidRangeResponse(206, 'bytes 127-127/2048', 128), false);
+  assert.equal(isValidRangeResponse(206, 'bytes 0-0/2048', 0), false);
+
+  let capturedInit;
+  let probeBodyCancelled = false;
+  const supported = await checkByteRangeSupport(
+    'https://media.example.test/video.mp4',
+    { Referer: 'https://catalog.example.test/' },
+    128,
+    async (_url, init) => {
+      capturedInit = init;
+      return {
+        status: 206,
+        headers: { get: (name) => name.toLowerCase() === 'content-range' ? 'bytes 128-128/2048' : null },
+        body: { cancel: async () => { probeBodyCancelled = true; } },
+      };
+    },
+  );
+  assert.equal(supported, true);
+  assert.equal(capturedInit.headers.Range, 'bytes=128-128');
+  assert.equal(capturedInit.headers.Referer, 'https://catalog.example.test/');
+  assert.equal(capturedInit.signal.aborted, true, 'the probe should stop after validating response headers');
+  assert.equal(probeBodyCancelled, true, 'the one-byte range probe body should be cancelled');
+
+  let unsupportedBodyCancelled = false;
+  const unsupported = await checkByteRangeSupport(
+    'https://media.example.test/video.mp4',
+    undefined,
+    128,
+    async () => ({
+      status: 200,
+      headers: { get: () => null },
+      body: { cancel: async () => { unsupportedBodyCancelled = true; } },
+    }),
+  );
+  assert.equal(unsupported, false, 'a server that ignores Range must not be resumed into an existing file');
+  assert.equal(unsupportedBodyCancelled, true);
+
+  const safeMessage = userSafeErrorMessage(
+    new Error('Network request failed: https://movieapi1.nabeestech.com/private/path'),
+    'No internet connection',
+  );
+  assert.equal(safeMessage, 'No internet connection');
+  assert.doesNotMatch(safeMessage, /movieapi1|https?:\/\//i);
+
+  const downloadsSource = readFileSync(path.join(projectDir, 'lib', 'Downloads.tsx'), 'utf8');
+  const downloadsScreen = readFileSync(path.join(projectDir, 'components', 'DownloadsScreen.tsx'), 'utf8');
+  const seriesScreen = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
+  const sheetSource = readFileSync(path.join(projectDir, 'components', 'DownloadActionSheet.tsx'), 'utf8');
+  assert.match(downloadsSource, /Network\.addNetworkStateListener/,
+    'downloads should observe connection loss even when network restrictions are set to any');
+  assert.match(downloadsSource, /checkByteRangeSupport/,
+    'resuming a partial file must verify byte-range support first');
+  assert.match(downloadsSource, /No internet connection/);
+  assert.match(downloadsSource, /restoreDownloadCheckpoint/,
+    'partial progress should be restored after reopening the app');
+  assert.doesNotMatch(downloadsSource, /error:\s*e\?\.message/,
+    'raw download errors must not leak provider addresses into stored UI state');
+  assert.match(downloadsScreen, /<DownloadActionSheet/);
+  assert.match(seriesScreen, /<DownloadActionSheet/);
+  assert.doesNotMatch(downloadsScreen, /Alert\.alert\(\s*'Delete download\?/);
+  assert.doesNotMatch(seriesScreen, /Alert\.alert\(\s*'Delete download\?/);
+  assert.match(sheetSource, /<Modal/);
+  assert.match(sheetSource, /testID="confirm-delete-download"/);
+  assert.match(sheetSource, /testID="cancel-delete-download"/);
+  assert.match(sheetSource, /Delete this download\?/);
+
+  console.log('Download recovery checks passed: offline state, auto-resume rules, app-restart checkpoints, byte-range safety, URL-free errors, and custom delete confirmation.');
+} finally {
+  rmSync(tempDir, { recursive: true, force: true });
+}

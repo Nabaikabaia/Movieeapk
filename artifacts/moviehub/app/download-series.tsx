@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Sharing from 'expo-sharing';
@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice } from '@/lib/Downloads';
+import DownloadActionSheet from '@/components/DownloadActionSheet';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { episodeBelongsToSeries, getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
 
@@ -23,6 +24,7 @@ export default function DownloadSeriesScreen() {
   const seriesTitle = Array.isArray(params.seriesTitle) ? params.seriesTitle[0] : params.seriesTitle;
   const posterUrl = Array.isArray(params.posterUrl) ? params.posterUrl[0] : params.posterUrl;
   const { items, pause, resume, retry, remove } = useDownloads();
+  const [actionItem, setActionItem] = useState<DownloadItem | null>(null);
   const episodes = useMemo(() => sortEpisodesNumerically(items.filter((item) => {
     return episodeBelongsToSeries(item, seriesKey, seriesTitle);
   })), [items, seriesKey, seriesTitle]);
@@ -65,15 +67,6 @@ export default function DownloadSeriesScreen() {
     });
   };
 
-  const deleteEpisode = (item: DownloadItem) => Alert.alert(
-    'Delete download?',
-    `Remove “${item.title}” and its local file from this device?`,
-    [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => void remove(item.id) },
-    ],
-  );
-
   const shareEpisode = async (item: DownloadItem) => {
     const uri = item.localUri || item.uri;
     if (Platform.OS !== 'android' || item.state !== 'complete' || !uri) {
@@ -110,16 +103,7 @@ export default function DownloadSeriesScreen() {
     }
   };
 
-  const openEpisodeActions = (item: DownloadItem) => {
-    const actions: { text: string; style?: 'destructive' | 'cancel'; onPress?: () => void }[] = [];
-    if (item.state === 'complete') {
-      if (Platform.OS === 'android') actions.push({ text: 'Share local file', onPress: () => void shareEpisode(item) });
-      actions.push({ text: 'Save to device library', onPress: () => void saveEpisodeToLibrary(item) });
-    }
-    actions.push({ text: 'Delete download', style: 'destructive', onPress: () => deleteEpisode(item) });
-    actions.push({ text: 'Close', style: 'cancel' });
-    Alert.alert(item.title, 'Manage this episode download', actions);
-  };
+  const openEpisodeActions = (item: DownloadItem) => setActionItem(item);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -174,7 +158,7 @@ export default function DownloadSeriesScreen() {
                             <Text style={{ color: colors.mutedForeground, fontSize: 10 }}>
                               {item.state === 'complete' ? `Offline · ${bytesLabel(item.bytes)}`
                                 : item.state === 'error' ? item.error || 'Download failed'
-                                  : item.state === 'paused' ? 'Paused'
+                                  : item.state === 'paused' ? item.error || 'Paused'
                                     : item.state === 'queued' ? 'Waiting to start'
                                       : item.total > 0 ? `${Math.min(100, Math.round((item.bytes / item.total) * 100))}% · ${bytesLabel(item.bytes)} of ${bytesLabel(item.total)}`
                                         : `${bytesLabel(item.bytes)} downloaded`}
@@ -185,12 +169,12 @@ export default function DownloadSeriesScreen() {
                           <Pressable onPress={() => void pause(item.id)} accessibilityRole="button" accessibilityLabel={`Pause ${identity?.episodeTitle || item.title}`} testID={`series-pause-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="pause-circle" size={25} color={colors.foreground} />
                           </Pressable>
-                        ) : item.state === 'paused' || item.state === 'queued' ? (
+                        ) : item.state === 'paused' || item.state === 'queued' || (item.state === 'error' && !!item.resumeData && !item.resumeUnsupported) ? (
                           <Pressable onPress={() => void resume(item.id)} accessibilityRole="button" accessibilityLabel={`Resume ${identity?.episodeTitle || item.title}`} testID={`series-resume-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="play-circle" size={25} color={colors.primary} />
                           </Pressable>
                         ) : item.state === 'error' || item.state === 'cancelled' ? (
-                          <Pressable onPress={() => void retry(item.id)} accessibilityRole="button" accessibilityLabel={`Retry ${identity?.episodeTitle || item.title}`} testID={`series-retry-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
+                          <Pressable onPress={() => void retry(item.id)} accessibilityRole="button" accessibilityLabel={`${item.resumeUnsupported || item.bytes > 0 ? 'Restart' : 'Retry'} ${identity?.episodeTitle || item.title}`} testID={`series-retry-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="refresh-circle" size={25} color={colors.primary} />
                           </Pressable>
                         ) : (
@@ -210,6 +194,14 @@ export default function DownloadSeriesScreen() {
           </View>
         )}
       </ScrollView>
+      <DownloadActionSheet
+        item={actionItem}
+        visible={!!actionItem}
+        onClose={() => setActionItem(null)}
+        onDelete={(item) => void remove(item.id)}
+        onShare={(item) => void shareEpisode(item)}
+        onSave={(item) => void saveEpisodeToLibrary(item)}
+      />
     </View>
   );
 }

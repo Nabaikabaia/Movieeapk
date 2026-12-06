@@ -6,6 +6,13 @@ import * as Network from 'expo-network';
 import { Alert, Platform } from 'react-native';
 import { useUserPreferences } from './UserPreferences';
 import { createDownloadNotificationManager, type DownloadNotificationApi } from './downloadNotifications';
+import {
+  checkByteRangeSupport,
+  getDownloadNetworkCondition,
+  restoreDownloadCheckpoint,
+  shouldAutoResumeDownload,
+} from './downloadRecovery';
+import { userSafeErrorMessage } from './userErrors';
 
 export type DownloadMetadata = {
   seriesKey?: string;
@@ -26,6 +33,8 @@ export type DownloadItem = DownloadMetadata & {
   total: number;
   state: 'queued'|'downloading'|'paused'|'complete'|'error'|'cancelled';
   resumeData?: string;
+  pauseReason?: 'user'|'network'|'policy'|'interrupted';
+  resumeUnsupported?: boolean;
   error?: string;
   watchedSeconds?: number;
   durationSeconds?: number;
@@ -47,7 +56,12 @@ const Context=createContext<Ctx|null>(null), KEY='moviehub-downloads-v1';
 export function DownloadsProvider({children}:{children:React.ReactNode}) {
    const { preferences, isReady: preferencesReady } = useUserPreferences();
   const [items,setItems]=useState<DownloadItem[]>([]);
+  const itemsRef=useRef<DownloadItem[]>([]);
+  const persistQueue=useRef<Promise<void>>(Promise.resolve());
+  const [networkState,setNetworkState]=useState<Network.NetworkState|null>(null);
   const tasks=useRef(new Map<string,FS.DownloadResumable>());
+  const pausing=useRef(new Set<string>());
+  const resuming=useRef(new Set<string>());
    const notificationEnabled = useRef(preferences.downloadCompleteNotifications);
    notificationEnabled.current = preferences.downloadCompleteNotifications;
    const notificationManager = useMemo(() => createDownloadNotificationManager({
@@ -57,10 +71,21 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
    }), []);
   const loaded=useRef(false);
    const blockedAlertShown=useRef(false);
-  const replace=useCallback((id:string,fn:(x:DownloadItem)=>DownloadItem)=>setItems(v=>v.map(x=>x.id===id?fn(x):x)),[]);
+  const commitItems=useCallback((next:DownloadItem[])=>{
+    itemsRef.current=next;
+    setItems(next);
+    if(!loaded.current)return Promise.resolve();
+    const write=persistQueue.current.catch(()=>undefined).then(()=>AsyncStorage.setItem(KEY,JSON.stringify(next)));
+    persistQueue.current=write.catch(()=>undefined);
+    return write;
+  },[]);
+  const replace=useCallback((id:string,fn:(x:DownloadItem)=>DownloadItem)=>{
+    const next=itemsRef.current.map(item=>item.id===id?fn(item):item);
+    return commitItems(next);
+  },[commitItems]);
    const canDownloadNow=useCallback(async()=>{
      if(!preferencesReady){Alert.alert('Settings are still loading','Wait a moment, then try the download again.');return false;}
-     if(preferences.downloadNetwork==='any'){blockedAlertShown.current=false;return true;}
+      if(!loaded.current){Alert.alert('Downloads are still loading','Wait a moment, then try again.');return false;}
      if(Platform.OS==='web'){
        if(!blockedAlertShown.current)Alert.alert('Network restriction unavailable','Choose “Any network” to download from the browser preview.');
        blockedAlertShown.current=true;
@@ -68,15 +93,17 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
      }
      try{
        const network=await Network.getNetworkStateAsync();
-       const allowed=preferences.downloadNetwork==='wifi'
-         ?network.type===Network.NetworkStateType.WIFI
-         :network.type===Network.NetworkStateType.CELLULAR;
-       if(allowed){blockedAlertShown.current=false;return true;}
+        const condition=getDownloadNetworkCondition(network,preferences.downloadNetwork);
+        if(condition==='online'){blockedAlertShown.current=false;return true;}
        if(!blockedAlertShown.current)Alert.alert(
-         preferences.downloadNetwork==='wifi'?'Wi-Fi required':'Mobile data required',
-         preferences.downloadNetwork==='wifi'
-           ?'This download is set to use Wi-Fi only. Connect to Wi-Fi or change the setting in Me.'
-           :'This download is set to use mobile data only. Connect to mobile data or change the setting in Me.',
+          condition==='offline'?'No internet connection'
+            :condition==='unknown'?'Network status unavailable'
+              :preferences.downloadNetwork==='wifi'?'Wi-Fi required':'Mobile data required',
+          condition==='offline'?'Connect to the internet, then resume the download.'
+            :condition==='unknown'?'Moviehub could not confirm your internet connection. Try again in a moment.'
+              :preferences.downloadNetwork==='wifi'
+                ?'This download is set to use Wi-Fi only. Connect to Wi-Fi or change the setting in Me.'
+                :'This download is set to use mobile data only. Connect to mobile data or change the setting in Me.',
        );
        blockedAlertShown.current=true;
        return false;
@@ -85,90 +112,264 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
        blockedAlertShown.current=true;
        return false;
      }
-   },[preferences.downloadNetwork,preferencesReady]);
+    },[preferences.downloadNetwork,preferencesReady]);
     const clearProgressNotification=notificationManager.clear;
     const notifyProgress=notificationManager.progress;
     const notifyComplete=notificationManager.complete;
    useEffect(()=>{blockedAlertShown.current=false;},[preferences.downloadNetwork]);
-  useEffect(()=>{ (async()=>{try{const x=await AsyncStorage.getItem(KEY);if(x){const rows:DownloadItem[]=JSON.parse(x);setItems(rows.map(r=>r.state==='downloading'?{...r,state:'paused'}:r));}}catch{} loaded.current=true;})(); },[]);
-  useEffect(()=>{if(loaded.current)void AsyncStorage.setItem(KEY,JSON.stringify(items));},[items]);
-   const start=useCallback(async(title:string,url:string,metadata?:DownloadMetadata,requestHeaders?:Record<string,string>)=>{
-     if(Platform.OS==='web'){Alert.alert('Use an Android device','Downloads are available in the Android app.');return false;}
-     if(!url){Alert.alert('No download link','This provider did not supply a downloadable video file.');return false;}
-     if(/\.m3u8(?:$|\?)/i.test(url)){Alert.alert('Live streams cannot be saved as movie files','This provider supplies an HLS playlist, not a direct downloadable video file.');return false;}
-      if(!(await canDownloadNow()))return false;
-    const id=Date.now().toString()+Math.random().toString(36).slice(2,8);
-    const file=(title.replace(/[^a-z0-9]+/gi,'-').slice(0,50)||'Movie')+'-'+id+'.mp4';
-    const uri=(FS.documentDirectory||'')+file;
-    const item:DownloadItem={id,title,uri,sourceUrl:url,requestHeaders,bytes:0,total:0,state:'downloading',...metadata};
-    setItems(v=>[item,...v]);
-     const task=FS.createDownloadResumable(url,uri,{headers:requestHeaders},p=>{
-       const bytes=p.totalBytesWritten;
-       const total=p.totalBytesExpectedToWrite>0?p.totalBytesExpectedToWrite:0;
-       replace(id,x=>({...x,state:'downloading',bytes,total:total||x.total,resumeData:task.savable().resumeData}));
-       void notifyProgress({id,title,bytes,total:total||item.total});
-     });
-    tasks.current.set(id,task);
-     void task.downloadAsync().then(r=>{
-       tasks.current.delete(id);
-       if(r?.uri){
-         replace(id,x=>({...x,state:'complete',localUri:r.uri,bytes:x.total||x.bytes}));
-         void notifyComplete(title,id);
-       }
-     }).catch(e=>{
-       tasks.current.delete(id);
-       if(!String(e?.message||e).toLowerCase().includes('cancel'))replace(id,x=>({...x,state:'error',error:e?.message||'Download failed'}));
-       void clearProgressNotification(id);
-     });
-     return true;
-    },[canDownloadNow,clearProgressNotification,notifyComplete,notifyProgress,replace]);
-  const updatePlaybackProgress=useCallback((id:string,seconds:number,duration:number)=>{
-    if(!id||!Number.isFinite(seconds)||!Number.isFinite(duration)||duration<=0)return;
-    const watchedSeconds=Math.max(0,Math.min(seconds,duration));
-    const watchProgress=watchedSeconds/duration;
-    setItems(current=>current.map(item=>item.id===id
-      ?{...item,watchedSeconds,durationSeconds:duration,watchProgress}
-      :item));
-  },[]);
-   const pause=useCallback(async(id:string)=>{const t=tasks.current.get(id);if(!t)return;try{const saved=await t.pauseAsync();tasks.current.delete(id);replace(id,x=>({...x,state:'paused',resumeData:saved?.resumeData}));void clearProgressNotification(id,false);}catch(e:any){replace(id,x=>({...x,state:'error',error:e?.message||'Pause failed'}));}},[clearProgressNotification,replace]);
-    const resume=useCallback(async(id:string)=>{
-      const item=items.find(x=>x.id===id);
-      if(!item||Platform.OS==='web')return;
-      if(!(await canDownloadNow()))return;
-      notificationManager.seedProgress(id,item.bytes,item.total);
-      const t=FS.createDownloadResumable(item.sourceUrl,item.uri,{headers:item.requestHeaders},p=>{
-        const total=p.totalBytesExpectedToWrite>0?p.totalBytesExpectedToWrite:item.total;
-        replace(id,x=>({...x,state:'downloading',bytes:p.totalBytesWritten,total,resumeData:t.savable().resumeData}));
-        void notifyProgress({id,title:item.title,bytes:p.totalBytesWritten,total});
-      },item.resumeData);
-      tasks.current.set(id,t);
-      replace(id,x=>({...x,state:'downloading',error:undefined}));
-      try{
-        const r=await t.resumeAsync();
-        tasks.current.delete(id);
-        if(r?.uri){
-          replace(id,x=>({...x,state:'complete',localUri:r.uri}));
-          void notifyComplete(item.title,id);
-        }
-      }catch(e:any){
-        tasks.current.delete(id);
-        replace(id,x=>({...x,state:'error',error:e?.message||'Resume failed'}));
-        void clearProgressNotification(id);
-      }
-    },[canDownloadNow,clearProgressNotification,items,notificationManager,notifyComplete,notifyProgress,replace]);
    useEffect(()=>{
-     if(Platform.OS==='web'||!preferencesReady||preferences.downloadNetwork==='any')return undefined;
-     const enforcePolicy=(network:{type?:Network.NetworkStateType})=>{
-       const stillAllowed=preferences.downloadNetwork==='wifi'
-         ?network.type===Network.NetworkStateType.WIFI
-         :network.type===Network.NetworkStateType.CELLULAR;
-       if(!stillAllowed)for(const id of [...tasks.current.keys()])void pause(id);
-     };
-     void Network.getNetworkStateAsync().then(enforcePolicy).catch(()=>undefined);
-     const subscription=Network.addNetworkStateListener(enforcePolicy);
-     return()=>subscription.remove();
-   },[pause,preferences.downloadNetwork,preferencesReady]);
-   const remove=useCallback(async(id:string)=>{const t=tasks.current.get(id);if(t){try{await t.cancelAsync();}catch{}tasks.current.delete(id);}void clearProgressNotification(id);const item=items.find(x=>x.id===id);if(item){try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}}setItems(v=>v.filter(x=>x.id!==id));},[clearProgressNotification,items]);
+     let alive=true;
+     void (async()=>{
+       let rows:DownloadItem[]=[];
+       try{
+         const stored=await AsyncStorage.getItem(KEY);
+         if(stored){
+           const parsed=JSON.parse(stored);
+           if(Array.isArray(parsed))rows=parsed.filter((row:any)=>row&&typeof row.id==='string'&&typeof row.uri==='string');
+         }
+       }catch{}
+       if(!alive)return;
+       const restored=await Promise.all(rows.map(async(row)=>{
+         let fileBytes=0;
+         if(Platform.OS==='android'&&(row.state==='downloading'||row.state==='paused')){
+           try{
+             const file=await FS.getInfoAsync(row.localUri||row.uri);
+             if(file.exists&&typeof file.size==='number')fileBytes=file.size;
+           }catch{}
+         }
+         const item=restoreDownloadCheckpoint(row,Platform.OS,fileBytes) as DownloadItem;
+          item.error=row.error
+            ?userSafeErrorMessage(row.error,'Download failed. Try again.')
+            :item.resumeUnsupported
+              ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
+              :undefined;
+         return item;
+       }));
+       if(!alive)return;
+       loaded.current=true;
+       await commitItems(restored);
+     })().catch(()=>{loaded.current=true;});
+     return()=>{alive=false;};
+   },[commitItems]);
+    const readPartialBytes=useCallback(async(uri:string,fallback=0)=>{
+      try{
+        const info=await FS.getInfoAsync(uri);
+        return info.exists&&typeof info.size==='number'?info.size:fallback;
+      }catch{return fallback;}
+    },[]);
+    const runTransfer=useCallback(async(item:DownloadItem,resumeData:string|undefined,mode:'start'|'resume')=>{
+      let task:FS.DownloadResumable;
+      task=FS.createDownloadResumable(item.sourceUrl,item.uri,{headers:item.requestHeaders},progress=>{
+        const current=itemsRef.current.find(candidate=>candidate.id===item.id);
+        if(!current||current.state!=='downloading')return;
+        const total=progress.totalBytesExpectedToWrite>0?progress.totalBytesExpectedToWrite:current.total;
+        void replace(item.id,currentItem=>({
+          ...currentItem,
+          bytes:progress.totalBytesWritten,
+          total,
+          resumeData:task.savable().resumeData||currentItem.resumeData,
+        })).catch(()=>undefined);
+        void notifyProgress({id:item.id,title:item.title,bytes:progress.totalBytesWritten,total});
+      },resumeData);
+      tasks.current.set(item.id,task);
+      try{
+        const result=mode==='resume'?await task.resumeAsync():await task.downloadAsync();
+        tasks.current.delete(item.id);
+        if(result?.uri){
+          await replace(item.id,current=>({
+            ...current,
+            state:'complete',
+            localUri:result.uri,
+            bytes:current.total||current.bytes,
+            pauseReason:undefined,
+            resumeUnsupported:false,
+            error:undefined,
+          })).catch(()=>undefined);
+          void notifyComplete(item.title,item.id);
+        }
+      }catch(error){
+        tasks.current.delete(item.id);
+        const current=itemsRef.current.find(candidate=>candidate.id===item.id);
+        if(current?.state==='downloading'){
+          let savedResumeData=task.savable().resumeData||current.resumeData;
+          try{
+            if(!savedResumeData)savedResumeData=(await task.pauseAsync())?.resumeData;
+          }catch{}
+          const bytes=await readPartialBytes(item.uri,current.bytes);
+          if(Platform.OS==='android'&&bytes>0)savedResumeData=String(bytes);
+          const network=await Network.getNetworkStateAsync().catch(()=>null);
+          const networkDown=getDownloadNetworkCondition(network,preferences.downloadNetwork)==='offline'
+            ||current.pauseReason==='network';
+          const resumeUnsupported=bytes>0&&!savedResumeData;
+          const message=resumeUnsupported
+            ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
+            :networkDown
+              ?'No internet connection'
+              :userSafeErrorMessage(error,'Download stopped. Your partial file is saved; try resuming it.');
+          await replace(item.id,currentItem=>({
+            ...currentItem,
+            state:networkDown&&!resumeUnsupported?'paused':'error',
+            bytes,
+            resumeData:savedResumeData,
+            pauseReason:networkDown?'network':undefined,
+            resumeUnsupported,
+            error:message,
+          })).catch(()=>undefined);
+        }
+        void clearProgressNotification(item.id);
+      }
+    },[clearProgressNotification,notifyComplete,notifyProgress,preferences.downloadNetwork,readPartialBytes,replace]);
+    const start=useCallback(async(title:string,url:string,metadata?:DownloadMetadata,requestHeaders?:Record<string,string>)=>{
+      if(Platform.OS==='web'){Alert.alert('Use an Android device','Downloads are available in the Android app.');return false;}
+      if(!url){Alert.alert('No download link','This provider did not supply a downloadable video file.');return false;}
+      if(/\.m3u8(?:$|\?)/i.test(url)){Alert.alert('Live streams cannot be saved as movie files','This provider supplies an HLS playlist, not a direct downloadable video file.');return false;}
+      if(!(await canDownloadNow()))return false;
+      const id=Date.now().toString()+Math.random().toString(36).slice(2,8);
+      const file=(title.replace(/[^a-z0-9]+/gi,'-').slice(0,50)||'Movie')+'-'+id+'.mp4';
+      const uri=(FS.documentDirectory||'')+file;
+      const item:DownloadItem={id,title,uri,sourceUrl:url,requestHeaders,bytes:0,total:0,state:'downloading',...metadata};
+      try{await commitItems([item,...itemsRef.current]);}
+      catch{
+        Alert.alert('Could not save download','Moviehub could not save this download. Check device storage and try again.');
+        return false;
+      }
+      void runTransfer(item,undefined,'start');
+      return true;
+    },[canDownloadNow,commitItems,runTransfer]);
+    const updatePlaybackProgress=useCallback((id:string,seconds:number,duration:number)=>{
+      if(!id||!Number.isFinite(seconds)||!Number.isFinite(duration)||duration<=0)return;
+      const watchedSeconds=Math.max(0,Math.min(seconds,duration));
+      const watchProgress=watchedSeconds/duration;
+      void replace(id,item=>({...item,watchedSeconds,durationSeconds:duration,watchProgress})).catch(()=>undefined);
+    },[replace]);
+    const pause=useCallback(async(id:string,reason:'user'|'network'|'policy'='user')=>{
+      if(pausing.current.has(id))return;
+      const item=itemsRef.current.find(candidate=>candidate.id===id);
+      if(!item||item.state!=='downloading')return;
+      pausing.current.add(id);
+      try{
+        const task=tasks.current.get(id);
+        let resumeData=task?.savable().resumeData||item.resumeData;
+        try{
+          const saved=await task?.pauseAsync();
+          resumeData=saved?.resumeData||resumeData;
+        }catch{}
+        tasks.current.delete(id);
+        const bytes=await readPartialBytes(item.uri,item.bytes);
+        if(Platform.OS==='android'&&bytes>0)resumeData=String(bytes);
+        const resumeUnsupported=bytes>0&&!resumeData;
+        const policyMessage=preferences.downloadNetwork==='wifi'?'Waiting for Wi-Fi'
+          :preferences.downloadNetwork==='cellular'?'Waiting for mobile data':'Paused';
+        const error=resumeUnsupported
+          ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
+          :reason==='network'?'No internet connection'
+            :reason==='policy'?policyMessage:undefined;
+        const checkpoint={
+          ...item,
+          state:resumeUnsupported?'error' as const:'paused' as const,
+          bytes,
+          resumeData,
+          pauseReason:reason,
+          resumeUnsupported,
+          error,
+        };
+        try{
+          await replace(id,()=>checkpoint);
+        }catch{
+          await replace(id,current=>({
+            ...current,
+            state:'error',
+            error:reason==='network'
+              ?'No internet connection. Resume information could not be saved; keep Moviehub open.'
+              :'Could not save the resume point. Keep Moviehub open and try resuming.',
+          })).catch(()=>undefined);
+        }
+        void clearProgressNotification(id,false);
+      }finally{
+        pausing.current.delete(id);
+      }
+    },[clearProgressNotification,preferences.downloadNetwork,readPartialBytes,replace]);
+    const resume=useCallback(async(id:string)=>{
+      if(Platform.OS==='web'||resuming.current.has(id)||tasks.current.has(id))return;
+      const item=itemsRef.current.find(candidate=>candidate.id===id);
+      if(!item||!(await canDownloadNow()))return;
+      resuming.current.add(id);
+      try{
+        const file=await FS.getInfoAsync(item.localUri||item.uri).catch(()=>({exists:false} as FS.FileInfo));
+        const fileBytes=file.exists&&typeof file.size==='number'?file.size:0;
+        if(item.bytes>0&&!file.exists){
+          await replace(id,current=>({...current,state:'error',resumeUnsupported:true,error:'The partial file is missing from this device. Restarting will begin at zero.'}));
+          return;
+        }
+        let resumeData=item.resumeData;
+        if(Platform.OS==='android'&&fileBytes>0)resumeData=String(fileBytes);
+        if(fileBytes>0&&!resumeData){
+          await replace(id,current=>({...current,state:'error',resumeUnsupported:true,error:'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'}));
+          return;
+        }
+        if(fileBytes>0){
+          let supportsRange=false;
+          try{
+            supportsRange=await checkByteRangeSupport(item.sourceUrl,item.requestHeaders,fileBytes);
+          }catch{
+            const network=await Network.getNetworkStateAsync().catch(()=>null);
+            if(getDownloadNetworkCondition(network,preferences.downloadNetwork)==='offline'){
+              await replace(id,current=>({...current,state:'paused',pauseReason:'network',error:'No internet connection',bytes:fileBytes,resumeData}));
+            }else{
+              await replace(id,current=>({...current,state:'error',resumeUnsupported:false,error:'Could not confirm resume support. Your partial file is saved; try again shortly.',bytes:fileBytes,resumeData}));
+            }
+            return;
+          }
+          if(!supportsRange){
+            await replace(id,current=>({...current,state:'error',resumeUnsupported:true,error:'This source does not support partial resume. Your partial file is saved; restarting will begin at zero.',bytes:fileBytes,resumeData}));
+            void clearProgressNotification(id);
+            return;
+          }
+        }
+        const next={...item,state:'downloading' as const,bytes:fileBytes,resumeData,pauseReason:undefined,resumeUnsupported:false,error:undefined};
+        await replace(id,()=>next);
+        notificationManager.seedProgress(id,next.bytes,next.total);
+        await runTransfer(next,resumeData,resumeData?'resume':'start');
+      }catch(error){
+        await replace(id,current=>({
+          ...current,
+          state:'error',
+          error:userSafeErrorMessage(error,'Could not save download progress. Your partial file is still on this device.'),
+        })).catch(()=>undefined);
+      }finally{
+        resuming.current.delete(id);
+      }
+    },[canDownloadNow,clearProgressNotification,notificationManager,preferences.downloadNetwork,replace,runTransfer]);
+    useEffect(()=>{
+      if(Platform.OS==='web')return undefined;
+      let active=true;
+      const subscription=Network.addNetworkStateListener(setNetworkState);
+      void Network.getNetworkStateAsync().then(state=>{if(active)setNetworkState(state);}).catch(()=>undefined);
+      return()=>{active=false;subscription.remove();};
+    },[]);
+    useEffect(()=>{
+      if(Platform.OS==='web'||!preferencesReady||!loaded.current||!networkState)return;
+      const condition=getDownloadNetworkCondition(networkState,preferences.downloadNetwork);
+      if(condition==='offline'||condition==='restricted'){
+        for(const item of items)if(item.state==='downloading'){
+          void pause(item.id,condition==='offline'?'network':'policy');
+        }
+        return;
+      }
+      if(condition==='online'){
+        for(const item of items)if(shouldAutoResumeDownload(item))void resume(item.id);
+      }
+    },[items,networkState,pause,preferences.downloadNetwork,preferencesReady,resume]);
+   const remove=useCallback(async(id:string)=>{
+     const task=tasks.current.get(id);
+     if(task){try{await task.cancelAsync();}catch{}tasks.current.delete(id);}
+     pausing.current.delete(id);
+     resuming.current.delete(id);
+     void clearProgressNotification(id);
+     const item=itemsRef.current.find(candidate=>candidate.id===id);
+     if(item)try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
+     await commitItems(itemsRef.current.filter(candidate=>candidate.id!==id));
+   },[clearProgressNotification,commitItems]);
   const removeAll=useCallback(()=>Alert.alert('Delete all downloads?','This permanently removes every downloaded video from this app.',[{text:'Cancel',style:'cancel'},{text:'Delete all',style:'destructive',onPress:()=>{void Promise.all(items.map(i=>remove(i.id)));}}]),[items,remove]);
     const cancel=useCallback(async(id:string)=>{
       const task=tasks.current.get(id);
@@ -176,34 +377,23 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         try{await task.cancelAsync();}catch{}
         tasks.current.delete(id);
       }
-      const item=items.find(x=>x.id===id);
+      const item=itemsRef.current.find(candidate=>candidate.id===id);
       if(item)try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
+      pausing.current.delete(id);
+      resuming.current.delete(id);
       void clearProgressNotification(id);
-      replace(id,x=>({...x,state:'cancelled',bytes:0,total:0,resumeData:undefined,localUri:undefined,error:undefined}));
-    },[clearProgressNotification,items,replace]);
+      await replace(id,x=>({...x,state:'cancelled',bytes:0,total:0,resumeData:undefined,localUri:undefined,pauseReason:undefined,resumeUnsupported:false,error:undefined}));
+    },[clearProgressNotification,replace]);
     const retry=useCallback(async(id:string)=>{
-      const item=items.find(x=>x.id===id);
+      const item=itemsRef.current.find(candidate=>candidate.id===id);
       if(!item||Platform.OS==='web')return;
       if(!(await canDownloadNow()))return;
       await clearProgressNotification(id);
       try{await FS.deleteAsync(item.localUri||item.uri,{idempotent:true});}catch{}
-      replace(id,x=>({...x,state:'downloading',bytes:0,total:0,resumeData:undefined,localUri:undefined,error:undefined}));
-       const task=FS.createDownloadResumable(item.sourceUrl,item.uri,{headers:item.requestHeaders},p=>{
-         const total=p.totalBytesExpectedToWrite>0?p.totalBytesExpectedToWrite:0;
-         replace(id,x=>({...x,state:'downloading',bytes:p.totalBytesWritten,total:total||x.total,resumeData:task.savable().resumeData}));
-         void notifyProgress({id,title:item.title,bytes:p.totalBytesWritten,total:total||item.total});
-       });
-      tasks.current.set(id,task);
-      try{
-        const result=await task.downloadAsync();
-        tasks.current.delete(id);
-         if(result?.uri){replace(id,x=>({...x,state:'complete',localUri:result.uri,bytes:x.total||x.bytes}));void notifyComplete(item.title,id);}
-      }catch(error:any){
-        tasks.current.delete(id);
-        if(!String(error?.message||error).toLowerCase().includes('cancel'))replace(id,x=>({...x,state:'error',error:error?.message||'Download failed'}));
-         void clearProgressNotification(id);
-      }
-     },[canDownloadNow,clearProgressNotification,items,notifyComplete,notifyProgress,replace]);
+      const restarted:DownloadItem={...item,state:'downloading',bytes:0,total:0,resumeData:undefined,localUri:undefined,pauseReason:undefined,resumeUnsupported:false,error:undefined};
+      await replace(id,()=>restarted);
+      void runTransfer(restarted,undefined,'start');
+     },[canDownloadNow,clearProgressNotification,replace,runTransfer]);
     const value=useMemo(()=>({items,canStart:canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeAll}),[items,canDownloadNow,start,updatePlaybackProgress,pause,resume,cancel,retry,remove,removeAll]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
