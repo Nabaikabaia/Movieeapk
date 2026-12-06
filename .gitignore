@@ -55,6 +55,8 @@ Thumbs.db
 .local/
 /generated-artifacts/
 **/android/
+!artifacts/moviehub/modules/download-foreground/android/
+!artifacts/moviehub/modules/download-foreground/android/**
 **/ios/
 *.keystore
 *.jks
