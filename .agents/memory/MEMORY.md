@@ -4,3 +4,4 @@
 - [GitHub push cadence](github-push-cadence.md) — push tested Moviehub code updates to the connected repository as they are completed.
 - [Expo Android download resume safety](expo-android-download-resume.md) — verify HTTP 206 and the exact Content-Range before resuming, because Android otherwise appends ignored-range responses.
 - [Expo deep-link screenshots](expo-preview-deep-links.md) — wait for an unvisited route to finish bundling before judging its first preview screenshot.
+- [React Native Android module compatibility](react-native-android-modules.md) — keep custom Kotlin bridges aligned with RN 0.88 APIs and declare Expo config-plugin imports directly.
