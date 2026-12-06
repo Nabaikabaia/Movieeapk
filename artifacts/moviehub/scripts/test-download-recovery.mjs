@@ -116,6 +116,8 @@ try {
   const sheetSource = readFileSync(path.join(projectDir, 'components', 'DownloadActionSheet.tsx'), 'utf8');
   assert.match(downloadsSource, /Network\.addNetworkStateListener/,
     'downloads should observe connection loss even when network restrictions are set to any');
+  assert.match(downloadsSource, /pausing\.current\.has\(item\.id\)\|\|errorText\.includes\('cancel'\)/,
+    'intentional Expo pause cancellation must not be reported as a download failure');
   assert.match(downloadsSource, /checkByteRangeSupport/,
     'resuming a partial file must verify byte-range support first');
   assert.match(downloadsSource, /No internet connection/);

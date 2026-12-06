@@ -189,6 +189,11 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         }
       }catch(error){
         tasks.current.delete(item.id);
+        const errorText=String((error as any)?.message||error).toLowerCase();
+        if(pausing.current.has(item.id)||errorText.includes('cancel')){
+          void clearProgressNotification(item.id);
+          return;
+        }
         const current=itemsRef.current.find(candidate=>candidate.id===item.id);
         if(current?.state==='downloading'){
           let savedResumeData=task.savable().resumeData||current.resumeData;
