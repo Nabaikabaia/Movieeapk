@@ -51,6 +51,29 @@ function mockPlayer({
 
 try {
   const { createThumbnailExtractor } = loadTypeScriptModule('localVideoPreview.ts');
+  const { getEpisodeIdentity, groupLocalVideos } = loadTypeScriptModule('localVideoLibrary.ts');
+
+  const groupedVideos = groupLocalVideos([
+    { id: 'e2', name: 'North.Shore.S01E02.mkv', uri: 'content://video/2', modifiedAt: 20, source: 'device', folder: 'Downloads' },
+    { id: 'movie', name: 'The Movie.mp4', uri: 'content://video/3', modifiedAt: 30, source: 'device', folder: 'Movies' },
+    { id: 'e1', name: 'North.Shore.S01E01.mkv', uri: 'content://video/1', modifiedAt: 10, source: 'device', folder: 'Downloads' },
+    { id: 'clip', name: 'Family clip.mp4', uri: 'content://video/4', modifiedAt: 40, source: 'device', folder: 'Downloads' },
+  ], { sort: 'name' });
+  assert.deepEqual(groupedVideos.map((group) => group.folder), ['Downloads', 'Movies'], 'device media should be grouped into their actual folders');
+  assert.equal(groupedVideos[0].other[0].id, 'clip', 'non-series videos should stay within their folder group');
+  assert.deepEqual(groupedVideos[0].series[0].videos.map((video) => video.id), ['e1', 'e2'], 'episodes should be sorted by season and episode inside each folder');
+  assert.deepEqual(groupLocalVideos([
+    { id: 'new', name: 'New.mp4', uri: 'file://new', modifiedAt: 40, source: 'device', folder: 'Downloads' },
+    { id: 'old', name: 'Old.mp4', uri: 'file://old', modifiedAt: 10, source: 'device', folder: 'Movies' },
+  ], { sort: 'oldest' }).map((group) => group.folder), ['Movies', 'Downloads'], 'folder sections should follow the selected date sort');
+  assert.equal(groupLocalVideos([
+    { id: 'e1', name: 'North Shore S01E01.mkv', uri: 'file://e1', modifiedAt: 0, source: 'device', folder: 'Downloads' },
+    { id: 'movie', name: 'North Shore feature.mp4', uri: 'file://movie', modifiedAt: 0, source: 'device', folder: 'Movies' },
+  ], { category: 'series' }).reduce((sum, group) => sum + group.count, 0), 1, 'series filtering should preserve only parsed episodes');
+  assert.equal(groupLocalVideos([
+    { id: 'movie', name: 'Movie.mp4', uri: 'file://movie', modifiedAt: 0, source: 'device', folder: 'Movies' },
+  ], { search: 'movies' })[0].folder, 'Movies', 'search should match folder names');
+  assert.deepEqual(getEpisodeIdentity('North.Shore.S01E03.mkv'), { series: 'North Shore', season: 1, episode: 3 });
 
   const successfulPlayer = mockPlayer({ initialStatus: 'loading' });
   const successfulExtract = createThumbnailExtractor(() => successfulPlayer, 'android');
@@ -173,6 +196,14 @@ try {
   assert.equal(webPlayerCreated, false, 'web should not create a native video player');
 
   const librarySource = readFileSync(path.join(projectDir, 'app', '(tabs)', 'library.tsx'), 'utf8');
+  assert.match(librarySource, /useFocusEffect\(useCallback\(\(\)=>[\s\S]*?browseDevice\(\)/, 'opening the local library should trigger a device scan automatically');
+  assert.match(librarySource, /MediaLibrary\.addListener\(\(\)=>void browseDevice\(\)\)/, 'device media changes should refresh the library while it is open');
+  assert.match(librarySource, /\.offset\(offset\)/, 'device scanning should page through every matching video instead of stopping at a fixed cap');
+  assert.match(librarySource, /mediaAsset\.getAlbums\(\)/, 'the library should use actual device albums as folder names');
+  assert.match(librarySource, /AsyncStorage\.setItem\(DEVICE_CACHE_KEY,JSON\.stringify\(all\)\)/, 'the last device scan should be cached for the next app launch');
+  assert.match(librarySource, /useState<'saved'\|'device'>\('device'\)/, 'the device videos should be the initial library view');
+  assert.match(librarySource, /Refresh videos/, 'viewers should still be able to refresh the device library manually');
+  assert.match(librarySource, /<FlatList[\s\S]*?initialNumToRender=\{8\}[\s\S]*?windowSize=\{5\}/, 'large device libraries should render through a virtualized list');
   assert.match(
     librarySource,
     /thumbnail\?<Image[\s\S]*?:<><Ionicons name="film-outline"[\s\S]*?loading\?'Loading…':'No preview'/,
@@ -187,7 +218,7 @@ try {
   const playerSource = readFileSync(path.join(projectDir, 'app', 'player.tsx'), 'utf8');
   assert.match(playerSource, /const isLocal = params\.local === '1'/, 'local rows should route into local-file playback');
 
-  console.log('Local video preview checks passed: thumbnail success, missing/short files, extraction errors, visible fallback, and playback navigation.');
+  console.log('Local video library checks passed: automatic refresh, folder grouping, full pagination, cached results, series sorting, and video preview behavior.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
