@@ -35,6 +35,20 @@ export function normalizeDownloadResolution(value: unknown): string {
   return raw.replace(/\s+/g, '');
 }
 
+export function getDownloadVariantLabels(item: Pick<DownloadItem, 'audioLabel' | 'resolution'>): string[] {
+  const labels: string[] = [];
+  const audioLabel = typeof item.audioLabel === 'string' ? item.audioLabel.trim() : '';
+  if (audioLabel && audioLabel.toLocaleLowerCase() !== 'selected audio') labels.push(`Audio · ${audioLabel}`);
+
+  const resolution = normalizeDownloadResolution(item.resolution);
+  if (resolution) {
+    labels.push(/^\d{3,4}$/.test(resolution)
+      ? `${resolution}p`
+      : resolution.toLocaleUpperCase());
+  }
+  return labels;
+}
+
 export function getDownloadAudioVariantKey(
   selectedAudio: string,
   tracks: AudioOption[],

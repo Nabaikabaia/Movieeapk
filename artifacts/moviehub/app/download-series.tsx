@@ -17,6 +17,7 @@ import {
   findMatchingDownloadVariant,
   getDownloadAudioLabel,
   getDownloadAudioVariantKey,
+  getDownloadVariantLabels,
   normalizeDownloadResolution,
 } from '@/lib/downloadVariants';
 import { saveProviderSubtitle } from '@/lib/savedSubtitles';
@@ -546,6 +547,7 @@ export default function DownloadSeriesScreen() {
                 <View style={{ gap: 9 }}>
                   {seasonEpisodes.map((item) => {
                     const identity = getEpisodeIdentity(item);
+                    const variantLabels = item.state === 'complete' ? getDownloadVariantLabels(item) : [];
                     return (
                       <View key={item.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 11, borderRadius: 17, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
                         <Pressable onPress={() => play(item)} accessibilityRole="button" accessibilityLabel={`Play ${identity?.episodeTitle || item.title} offline`} testID={`series-play-${item.id}`} style={{ width: 65, height: 76, borderRadius: 11, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
@@ -559,6 +561,13 @@ export default function DownloadSeriesScreen() {
                         <View style={{ flex: 1, minWidth: 0 }}>
                           <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>EPISODE {String(identity?.episode || 1).padStart(2, '0')}</Text>
                           <Text numberOfLines={2} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13, marginTop: 4 }}>{identity?.episodeTitle || item.title}</Text>
+                          {variantLabels.length ? (
+                            <View testID={`series-variant-badges-${item.id}`} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
+                              {variantLabels.map((label) => (
+                                <Text key={label} style={{ overflow: 'hidden', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: colors.secondary, color: colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 9 }}>{label}</Text>
+                              ))}
+                            </View>
+                          ) : null}
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 }}>
                             <Ionicons name={item.state === 'complete' ? 'checkmark-circle' : 'cloud-download-outline'} size={13} color={item.state === 'complete' ? colors.primary : colors.mutedForeground} />
                             <Text style={{ color: colors.mutedForeground, fontSize: 10 }}>

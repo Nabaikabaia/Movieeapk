@@ -11,6 +11,7 @@ import DownloadActionSheet from './DownloadActionSheet';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { getCompletedLocalFileUri } from '@/lib/downloadSharing';
 import { getEpisodeIdentity, groupEpisodesBySeries } from '@/lib/downloadEpisodes';
+import { getDownloadVariantLabels } from '@/lib/downloadVariants';
 
 const PREVIEW_MIN_BYTES = 1024 * 1024;
 const mb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB`
@@ -179,6 +180,7 @@ export default function DownloadsScreen() {
   const renderItem = (item: DownloadItem) => {
     const progress = item.total > 0 ? Math.max(0, Math.min(1, item.bytes / item.total)) : 0;
     const identity = getEpisodeIdentity(item);
+    const variantLabels = item.state === 'complete' ? getDownloadVariantLabels(item) : [];
     return (
       <View key={item.id} style={{ padding: 13, borderRadius: 19, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -188,6 +190,13 @@ export default function DownloadsScreen() {
               {identity ? `S${String(identity.season || 1).padStart(2, '0')} · E${String(identity.episode || 1).padStart(2, '0')}` : item.title}
             </Text>
             {identity ? <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', fontSize: 11, marginTop: 3 }}>{identity.episodeTitle || identity.seriesTitle}</Text> : null}
+            {variantLabels.length ? (
+              <View testID={`download-variant-badges-${item.id}`} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 6 }}>
+                {variantLabels.map((label) => (
+                  <Text key={label} style={{ overflow: 'hidden', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3, backgroundColor: colors.secondary, color: colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 9 }}>{label}</Text>
+                ))}
+              </View>
+            ) : null}
             <Text numberOfLines={1} style={{ color: item.state === 'error' ? colors.destructive : colors.mutedForeground, fontSize: 10, marginTop: 5 }}>{formatTransfer(item)}</Text>
             {item.state !== 'complete' && item.total > 0 ? (
               <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 10, marginTop: 5 }}>{Math.round(progress * 100)}%</Text>

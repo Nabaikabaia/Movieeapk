@@ -13,6 +13,7 @@
     "test:download-background": "node scripts/test-download-background.mjs",
     "test:download-recovery": "node scripts/test-download-recovery.mjs",
     "test:download-episodes": "node scripts/test-download-episode-navigation.mjs",
+    "test:download-variant-labels": "node scripts/test-download-variant-labels.mjs",
     "test:search-history": "node --experimental-strip-types scripts/test-search-history.mjs",
     "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:pluto": "node scripts/test-pluto-flow.mjs",
