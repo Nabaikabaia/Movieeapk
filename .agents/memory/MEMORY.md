@@ -1,3 +1,4 @@
 - [Android support target](android-support-target.md) — Moviehub targets Android 7+ across common phone brands; verify OS support separately from CPU architectures.
 - [Sports data policy](sports-data-policy.md) — sports content must come from the live API; cached data is only for offline use and must refresh on revisit.
 - [Account sync scope](account-sync-scope.md) — sync selected preferences only; keep media, viewing data, onboarding, and device permissions local.
+- [GitHub push cadence](github-push-cadence.md) — push tested Moviehub code updates to the connected repository as they are completed.
