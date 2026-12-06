@@ -23,6 +23,7 @@ try {
   const {
     checkByteRangeSupport,
     getDownloadNetworkCondition,
+    getDownloadPauseMessage,
     getNetworkAvailability,
     isValidRangeResponse,
     restoreDownloadCheckpoint,
@@ -41,6 +42,9 @@ try {
     'any',
   ), 'online');
   assert.equal(getDownloadNetworkCondition({ type: 'NONE', isConnected: false }, 'any'), 'offline');
+  assert.equal(getDownloadPauseMessage('offline', 'any'), 'No internet connection');
+  assert.equal(getDownloadPauseMessage('restricted', 'wifi'), 'Waiting for Wi-Fi');
+  assert.equal(getDownloadPauseMessage('restricted', 'cellular'), 'Waiting for mobile data');
 
   assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'network' }), true);
   assert.equal(shouldAutoResumeDownload({ state: 'paused', pauseReason: 'policy' }), true);

@@ -37,6 +37,17 @@ export function getDownloadNetworkCondition(
   return 'online';
 }
 
+export function getDownloadPauseMessage(
+  condition: DownloadNetworkCondition,
+  preference: DownloadNetworkPreference,
+): string | undefined {
+  if (condition === 'offline') return 'No internet connection';
+  if (condition === 'restricted') {
+    return preference === 'wifi' ? 'Waiting for Wi-Fi' : 'Waiting for mobile data';
+  }
+  return undefined;
+}
+
 export function shouldAutoResumeDownload(item: {
   state?: string;
   pauseReason?: string;

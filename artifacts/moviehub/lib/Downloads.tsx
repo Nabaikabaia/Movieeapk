@@ -9,6 +9,7 @@ import { createDownloadNotificationManager, type DownloadNotificationApi } from 
 import {
   checkByteRangeSupport,
   getDownloadNetworkCondition,
+  getDownloadPauseMessage,
   restoreDownloadCheckpoint,
   shouldAutoResumeDownload,
 } from './downloadRecovery';
@@ -263,12 +264,10 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
         const bytes=await readPartialBytes(item.uri,item.bytes);
         if(Platform.OS==='android'&&bytes>0)resumeData=String(bytes);
         const resumeUnsupported=bytes>0&&!resumeData;
-        const policyMessage=preferences.downloadNetwork==='wifi'?'Waiting for Wi-Fi'
-          :preferences.downloadNetwork==='cellular'?'Waiting for mobile data':'Paused';
         const error=resumeUnsupported
           ?'This partial download cannot be safely resumed. Your saved bytes remain on this device; restarting begins at zero.'
-          :reason==='network'?'No internet connection'
-            :reason==='policy'?policyMessage:undefined;
+          :reason==='user'?undefined
+            :getDownloadPauseMessage(reason==='network'?'offline':'restricted',preferences.downloadNetwork);
         const checkpoint={
           ...item,
           state:resumeUnsupported?'error' as const:'paused' as const,
@@ -356,15 +355,22 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
       if(Platform.OS==='web'||!preferencesReady||!loaded.current||!networkState)return;
       const condition=getDownloadNetworkCondition(networkState,preferences.downloadNetwork);
       if(condition==='offline'||condition==='restricted'){
-        for(const item of items)if(item.state==='downloading'){
-          void pause(item.id,condition==='offline'?'network':'policy');
+        const reason=condition==='offline'?'network':'policy';
+        const message=getDownloadPauseMessage(condition,preferences.downloadNetwork)||'Paused';
+        for(const item of items){
+          if(item.state==='downloading'){
+            void pause(item.id,reason);
+          }else if(item.state==='paused'&&['network','policy','interrupted'].includes(item.pauseReason||'')
+            &&(item.pauseReason!==reason||item.error!==message)){
+            void replace(item.id,current=>({...current,pauseReason:reason,error:message})).catch(()=>undefined);
+          }
         }
         return;
       }
       if(condition==='online'){
         for(const item of items)if(shouldAutoResumeDownload(item))void resume(item.id);
       }
-    },[items,networkState,pause,preferences.downloadNetwork,preferencesReady,resume]);
+    },[items,networkState,pause,preferences.downloadNetwork,preferencesReady,replace,resume]);
    const remove=useCallback(async(id:string)=>{
      const task=tasks.current.get(id);
      if(task){try{await task.cancelAsync();}catch{}tasks.current.delete(id);}
