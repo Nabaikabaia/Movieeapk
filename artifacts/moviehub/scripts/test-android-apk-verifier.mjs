@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertApkCompatible, collectApkAbis, parseBadging } from './verify-android-apk.mjs';
 
+const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const appConfig = JSON.parse(readFileSync(path.join(projectDir, 'app.json'), 'utf8')).expo;
 const sampleBadging = [
-  "package: name='online.nabees.moviehub' versionCode='1' versionName='1.0.0'",
+  `package: name='${appConfig.android.package}' versionCode='${appConfig.android.versionCode}' versionName='${appConfig.version}'`,
   "sdkVersion:'24'",
   "targetSdkVersion:'36'",
   "native-code: 'armeabi-v7a' 'arm64-v8a' 'x86' 'x86_64'",
