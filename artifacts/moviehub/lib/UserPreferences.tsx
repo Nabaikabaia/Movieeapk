@@ -22,6 +22,7 @@ export type UserPreferences = {
   preferredGenres: string[];
   preferredSubtitleLanguage: string;
   downloadCompleteNotifications: boolean;
+  dailyRecommendationNotifications: boolean;
   parentalControlsEnabled: boolean;
   onboardingComplete: boolean;
   appTourComplete: boolean;
@@ -34,6 +35,7 @@ type PreferencesContextValue = {
   setPreferredSubtitleLanguage: (language: string) => void;
   togglePreferredGenre: (genre: string) => void;
   setDownloadCompleteNotifications: (enabled: boolean) => void;
+  setDailyRecommendationNotifications: (enabled: boolean) => void;
   setParentalControlsEnabled: (enabled: boolean) => void;
   setOnboardingComplete: (complete: boolean) => void;
   setAppTourComplete: (complete: boolean) => void;
@@ -50,6 +52,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   preferredGenres: [],
   preferredSubtitleLanguage: '',
   downloadCompleteNotifications: false,
+  dailyRecommendationNotifications: false,
   parentalControlsEnabled: true,
   onboardingComplete: false,
   appTourComplete: false,
@@ -581,6 +584,10 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     updatePreferences((current) => ({ ...current, downloadCompleteNotifications }), true);
   }, [updatePreferences]);
 
+  const setDailyRecommendationNotifications = useCallback((dailyRecommendationNotifications: boolean) => {
+    updatePreferences((current) => ({ ...current, dailyRecommendationNotifications }), false);
+  }, [updatePreferences]);
+
   const setParentalControlsEnabled = useCallback((parentalControlsEnabled: boolean) => {
     updatePreferences((current) => ({ ...current, parentalControlsEnabled }), true);
   }, [updatePreferences]);
@@ -672,6 +679,7 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     setPreferredSubtitleLanguage,
     togglePreferredGenre,
     setDownloadCompleteNotifications,
+    setDailyRecommendationNotifications,
     setParentalControlsEnabled,
     setOnboardingComplete,
     setAppTourComplete,
@@ -686,6 +694,7 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     setPreferredSubtitleLanguage,
     togglePreferredGenre,
     setDownloadCompleteNotifications,
+    setDailyRecommendationNotifications,
     setParentalControlsEnabled,
     setOnboardingComplete,
     setAppTourComplete,

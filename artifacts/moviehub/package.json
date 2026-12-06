@@ -16,6 +16,7 @@
     "test:download-variant-labels": "node scripts/test-download-variant-labels.mjs",
     "test:search-history": "node --experimental-strip-types scripts/test-search-history.mjs",
     "test:subtitles": "node scripts/test-subtitles.mjs",
+    "test:daily-recommendations": "node scripts/test-daily-recommendations.mjs",
     "test:pluto": "node scripts/test-pluto-flow.mjs",
     "test:sports-playback": "node scripts/test-sports-playback.mjs",
     "test:first-run": "node scripts/test-first-run-flow.mjs",

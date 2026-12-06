@@ -15,6 +15,11 @@ import { DownloadNetworkPolicy, useUserPreferences } from '@/lib/UserPreferences
 import { useWatchHistory } from '@/lib/WatchHistory';
 import { useHiddenRecommendations } from '@/lib/HiddenRecommendations';
 import { enableDownloadNotifications, type DownloadNotificationApi } from '@/lib/downloadNotifications';
+import {
+  cancelDailyRecommendationNotification,
+  hasNativeDailyRecommendationNotifications,
+} from '@/lib/dailyRecommendationNotifications';
+import { DAILY_RECOMMENDATION_NOTIFICATION_CHANNEL } from '@/lib/dailyRecommendationNotificationCore';
 import { useAuth } from '@/lib/AuthContext';
 import { formatMatchTime, getLocalDateKey, getMatchStartDate, getMatches } from '@/lib/sports';
 import { useSportsMatchAlerts } from '@/lib/SportsMatchAlerts';
@@ -35,6 +40,7 @@ export default function Me() {
     setDownloadNetwork,
     togglePreferredGenre,
     setDownloadCompleteNotifications,
+    setDailyRecommendationNotifications,
     setParentalControlsEnabled,
     syncStatus,
     syncConflict,
@@ -50,6 +56,8 @@ export default function Me() {
   const [notificationMessage, setNotificationMessage] = useState('');
   const [showNotificationSettings, setShowNotificationSettings] = useState(false);
   const [notificationPermissionGranted, setNotificationPermissionGranted] = useState(false);
+  const [dailyNotificationMessage, setDailyNotificationMessage] = useState('');
+  const [showDailyNotificationSettings, setShowDailyNotificationSettings] = useState(false);
   const savedMatchAlertItems = Object.values(savedMatchAlerts).sort((left, right) => {
     const leftTime = getMatchStartDate(left)?.getTime() ?? Number.MAX_SAFE_INTEGER;
     const rightTime = getMatchStartDate(right)?.getTime() ?? Number.MAX_SAFE_INTEGER;
@@ -140,6 +148,51 @@ export default function Me() {
     } catch {
       setNotificationMessage('Could not enable notifications. Try again in device settings.');
       setShowNotificationSettings(true);
+    }
+  };
+
+  const setDailyRecommendationAlerts = async (enabled: boolean) => {
+    setDailyNotificationMessage('');
+    setShowDailyNotificationSettings(false);
+    if (!enabled) {
+      try {
+        await cancelDailyRecommendationNotification();
+        setDailyRecommendationNotifications(false);
+      } catch {
+        setDailyNotificationMessage('Could not cancel the scheduled movie banner. Try again.');
+      }
+      return;
+    }
+    if (Platform.OS !== 'android') {
+      setDailyNotificationMessage('Daily movie banners are available in the Android app.');
+      return;
+    }
+    if (!hasNativeDailyRecommendationNotifications()) {
+      setDailyNotificationMessage('Install the updated Android APK to enable large poster notifications.');
+      return;
+    }
+    try {
+      const Notifications = await import('expo-notifications');
+      await Notifications.setNotificationChannelAsync(DAILY_RECOMMENDATION_NOTIFICATION_CHANNEL, {
+        name: 'Daily movie picks',
+        importance: Notifications.AndroidImportance.DEFAULT,
+        sound: null,
+        vibrationPattern: [0],
+      });
+      let permission = await Notifications.getPermissionsAsync();
+      if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
+      if (!permission.granted) {
+        setNotificationPermissionGranted(false);
+        setDailyNotificationMessage('Allow notifications in Android settings to receive daily movie banners.');
+        setShowDailyNotificationSettings(true);
+        return;
+      }
+      setNotificationPermissionGranted(true);
+      setDailyRecommendationNotifications(true);
+      setDailyNotificationMessage('One large poster banner is scheduled for 9:00 AM local time. Open Home to refresh its picks.');
+    } catch {
+      setDailyNotificationMessage('Could not enable daily movie banners. Try again in device settings.');
+      setShowDailyNotificationSettings(true);
     }
   };
 
@@ -531,6 +584,33 @@ export default function Me() {
           thumbColor={colors.foreground}
           accessibilityLabel="Download complete notifications"
           testID="download-notification-toggle"
+        />
+      </View>
+
+      <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 13, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>Daily movie banners</Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 10, lineHeight: 15, marginTop: 3 }}>
+            One large personalized poster and description at 9:00 AM. Tap it to browse the full picks list.
+          </Text>
+          {!notificationPermissionGranted && preferences.dailyRecommendationNotifications ? (
+            <Text style={{ color: colors.primary, fontSize: 10, lineHeight: 14, marginTop: 5 }}>Enabled here, but notification permission is off on this phone.</Text>
+          ) : null}
+          {dailyNotificationMessage ? <Text style={{ color: colors.primary, fontSize: 10, lineHeight: 14, marginTop: 6 }}>{dailyNotificationMessage}</Text> : null}
+          {showDailyNotificationSettings ? (
+            <Pressable onPress={() => void Linking.openSettings()} accessibilityRole="button" accessibilityLabel="Open daily notification settings" testID="open-daily-notification-settings" style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
+              <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>Open Android settings</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        <Switch
+          value={preferences.dailyRecommendationNotifications}
+          onValueChange={(enabled) => { void setDailyRecommendationAlerts(enabled); }}
+          disabled={!isReady}
+          trackColor={{ false: colors.border, true: colors.primary }}
+          thumbColor={colors.foreground}
+          accessibilityLabel="Daily movie banner notifications"
+          testID="daily-recommendation-notification-toggle"
         />
       </View>
 

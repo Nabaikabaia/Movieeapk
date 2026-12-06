@@ -43,6 +43,7 @@ import { useWatchHistory } from '@/lib/WatchHistory';
 import { useSearchHistory } from '@/lib/SearchHistory';
 import { getRecommendationSearchTerms, searchQueryKey } from '@/lib/searchHistoryCore';
 import { useHiddenRecommendations } from '@/lib/HiddenRecommendations';
+import { syncDailyRecommendationNotification } from '@/lib/dailyRecommendationNotifications';
 import { getTourAnchors, subscribeToTourAnchors, type TourAnchorFrame } from '@/lib/FirstRunTourAnchors';
 import { PersonalizedRails } from '@/components/PersonalizedRails';
 import { NabeesOrbitMark, Problem, Rail, RailSkeleton } from '@/lib/ui';
@@ -356,6 +357,12 @@ export default function Home() {
   const personalizedProviderFailed = recommendationGenreQueries.some((query) => query.isError)
     || searchRecommendationQueries.some((query) => query.isError)
     || categoryQueries[0]?.isError === true;
+
+  useEffect(() => {
+    if (!isReady || !preferences.dailyRecommendationNotifications || personalizedLoading) return;
+    void syncDailyRecommendationNotification(dailyCandidates, true).catch(() => undefined);
+  }, [dailyCandidates, isReady, personalizedLoading, preferences.dailyRecommendationNotifications]);
+
   const refreshPersonalizedData = useCallback(() => {
     setRecommendationDay(getLocalDayKey(new Date()));
     void queryClient.refetchQueries({ queryKey: ['moviehub'], type: 'active' });

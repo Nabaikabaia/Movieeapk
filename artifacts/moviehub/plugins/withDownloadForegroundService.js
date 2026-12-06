@@ -15,6 +15,8 @@ const nativeFiles = [
   'DownloadTransferStore.kt',
   'DownloadForegroundModule.kt',
   'DownloadForegroundService.kt',
+  'DailyRecommendationNotificationModule.kt',
+  'DailyRecommendationNotificationReceiver.kt',
 ];
 
 function withDownloadForegroundService(config) {
@@ -25,6 +27,7 @@ function withDownloadForegroundService(config) {
       'android.permission.ACCESS_NETWORK_STATE',
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+      'android.permission.RECEIVE_BOOT_COMPLETED',
     ]) {
       if (!permissions.some((permission) => permission.$?.['android:name'] === name)) {
         permissions.push({ $: { 'android:name': name } });
@@ -44,6 +47,33 @@ function withDownloadForegroundService(config) {
         },
       });
     }
+    application.receiver = application.receiver || [];
+    if (!application.receiver.some((receiver) => receiver.$?.['android:name'] === '.DailyRecommendationNotificationReceiver')) {
+      application.receiver.push({
+        $: {
+          'android:name': '.DailyRecommendationNotificationReceiver',
+          'android:enabled': 'true',
+          'android:exported': 'false',
+        },
+      });
+    }
+    if (!application.receiver.some((receiver) => receiver.$?.['android:name'] === '.DailyRecommendationBootReceiver')) {
+      application.receiver.push({
+        $: {
+          'android:name': '.DailyRecommendationBootReceiver',
+          'android:enabled': 'true',
+          'android:exported': 'false',
+        },
+        'intent-filter': [{
+          action: [
+            { $: { 'android:name': 'android.intent.action.BOOT_COMPLETED' } },
+            { $: { 'android:name': 'android.intent.action.MY_PACKAGE_REPLACED' } },
+            { $: { 'android:name': 'android.intent.action.TIME_SET' } },
+            { $: { 'android:name': 'android.intent.action.TIMEZONE_CHANGED' } },
+          ],
+        }],
+      });
+    }
     return mod;
   });
 
@@ -54,6 +84,13 @@ function withDownloadForegroundService(config) {
       if (!source.includes(marker)) throw new Error('Could not register Moviehub background downloads in MainApplication.');
       mod.modResults.contents = source.replace(marker, `${marker}\n          add(DownloadForegroundPackage())`);
     }
+      if (!mod.modResults.contents.includes('add(DailyRecommendationNotificationPackage())')) {
+        if (!mod.modResults.contents.includes(marker)) throw new Error('Could not register Moviehub daily recommendations in MainApplication.');
+        mod.modResults.contents = mod.modResults.contents.replace(
+          marker,
+          `${marker}\n          add(DailyRecommendationNotificationPackage())`,
+        );
+      }
     return mod;
   });
 

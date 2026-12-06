@@ -38,6 +38,7 @@ export function normalizeUserPreferences(
       ? saved.preferredSubtitleLanguage.trim().slice(0, 80)
       : '',
     downloadCompleteNotifications: saved.downloadCompleteNotifications === true,
+    dailyRecommendationNotifications: saved.dailyRecommendationNotifications === true,
     parentalControlsEnabled: saved.parentalControlsEnabled !== false,
     onboardingComplete: saved.onboardingComplete === true,
     appTourComplete: saved.appTourComplete === true,

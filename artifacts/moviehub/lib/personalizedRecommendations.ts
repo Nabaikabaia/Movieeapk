@@ -1,5 +1,6 @@
 import { GENRES } from './catalog';
 import type { Movie } from './providers';
+import { getDailyRecommendationIndex } from './dailyRecommendationNotificationCore';
 export { filterPersonalizedMovies, rankRecentSearchMovies } from './searchRecommendationCore';
 
 function metadataValues(value: unknown): string[] {
@@ -39,22 +40,14 @@ export function selectDailyMovie(
 ): Movie | undefined {
   const seen = new Set<string>();
   const candidates = movies.filter((movie) => {
-    const id = String(movie.subjectId || '');
-    if (!id || !movie.title || excludedIds.has(id) || seen.has(id)) return false;
+    const id = String(movie.subjectId || '').trim();
+    const title = typeof movie.title === 'string' ? movie.title.trim() : '';
+    if (!id || !title || excludedIds.has(id) || seen.has(id)) return false;
     seen.add(id);
     return true;
   });
   if (!candidates.length) return undefined;
 
-  const dayParts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayKey);
-  const parsedDay = dayParts
-    ? Date.UTC(Number(dayParts[1]), Number(dayParts[2]) - 1, Number(dayParts[3])) / 86_400_000
-    : Number.NaN;
-  const fallbackSeed = Array.from(dayKey).reduce(
-    (seed, character) => (seed * 31 + character.charCodeAt(0)) >>> 0,
-    7,
-  );
-  const daySeed = Number.isFinite(parsedDay) ? Math.floor(parsedDay) : fallbackSeed;
-  const index = ((daySeed % candidates.length) + candidates.length) % candidates.length;
+  const index = getDailyRecommendationIndex(dayKey, candidates.length);
   return candidates[index];
 }
