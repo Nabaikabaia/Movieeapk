@@ -4,6 +4,7 @@ import {
   ScrollView,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
@@ -76,6 +77,9 @@ export default function FirstRunExperience({
 }: FirstRunExperienceProps) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
+  const { height: screenHeight, width: screenWidth } = useWindowDimensions();
+  const compact = screenHeight < 720;
+  const heroHeight = Math.min(246, Math.max(156, screenHeight * (compact ? 0.27 : 0.31)));
   const [step, setStep] = useState(0);
   const [alertMessage, setAlertMessage] = useState('');
   const accentColor = step === 1 ? colors.accent : colors.primary;
@@ -115,7 +119,7 @@ export default function FirstRunExperience({
         style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 310 }}
         pointerEvents="none"
       />
-      <View style={{ flex: 1, paddingTop: insets.top + 9, paddingBottom: Math.max(16, insets.bottom + 12), paddingHorizontal: 22 }}>
+      <View style={{ flex: 1, paddingTop: insets.top + (compact ? 4 : 9), paddingBottom: Math.max(8, insets.bottom + (compact ? 4 : 12)), paddingHorizontal: screenWidth < 360 ? 18 : 22 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 42 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
             <View style={{ width: 30, height: 30, borderRadius: 10, backgroundColor: `${colors.primary}29`, alignItems: 'center', justifyContent: 'center' }}>
@@ -138,7 +142,7 @@ export default function FirstRunExperience({
 
         {intro ? (
           <Animated.View key={step} entering={FadeInDown.duration(340)} style={{ flex: 1, justifyContent: 'center', paddingBottom: 14 }}>
-            <View style={{ height: 246, borderRadius: 30, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)', marginBottom: 25, backgroundColor: colors.card }}>
+            <View style={{ height: heroHeight, borderRadius: compact ? 23 : 30, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)', marginBottom: compact ? 15 : 25, backgroundColor: colors.card }}>
               <Image
                 source={step === 0 ? FAMILY_SCENE : step === 1 ? SPORTS_SCENE : NEWS_SCENE}
                 contentFit="cover"
@@ -193,7 +197,7 @@ export default function FirstRunExperience({
                 colors={['rgba(8,10,14,.28)', 'rgba(8,10,14,.12)', 'rgba(8,10,14,.78)']}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 0.22, y: 1 }}
-                style={{ flex: 1, padding: 22, justifyContent: 'space-between' }}
+                style={{ flex: 1, padding: compact ? 16 : 22, justifyContent: 'space-between' }}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
                   <Text style={{ color: 'white', fontFamily: 'Outfit_600SemiBold', fontSize: 10, letterSpacing: 2, textShadowColor: 'rgba(0,0,0,.6)', textShadowRadius: 7 }}>{intro.eyebrow}</Text>
@@ -211,18 +215,18 @@ export default function FirstRunExperience({
             </View>
 
             <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 10, letterSpacing: 2.2, marginBottom: 10 }}>{intro.eyebrow}</Text>
-            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: 35, lineHeight: 39, letterSpacing: -0.8 }}>{intro.title}</Text>
-            <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 14, lineHeight: 21, marginTop: 12, maxWidth: 330 }}>{intro.description}</Text>
+            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: compact ? 30 : 35, lineHeight: compact ? 34 : 39, letterSpacing: -0.8 }}>{intro.title}</Text>
+            <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: compact ? 13 : 14, lineHeight: compact ? 19 : 21, marginTop: compact ? 8 : 12, maxWidth: 330 }}>{intro.description}</Text>
           </Animated.View>
         ) : isGenreStep ? (
-          <Animated.View key="genres" entering={FadeInDown.duration(340)} style={{ flex: 1, paddingTop: 26 }}>
+          <Animated.View key="genres" entering={FadeInDown.duration(340)} style={{ flex: 1, paddingTop: compact ? 16 : 26 }}>
             <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 10, letterSpacing: 2.2 }}>MAKE IT YOURS</Text>
-            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: 32, lineHeight: 37, marginTop: 10 }}>What are you{'\n'}in the mood for?</Text>
-            <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 13, lineHeight: 19, marginTop: 10, marginBottom: 21 }}>Choose a few. Your picks shape what shows up on Home.</Text>
+            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: compact ? 28 : 32, lineHeight: compact ? 33 : 37, marginTop: 10 }}>What are you{'\n'}in the mood for?</Text>
+            <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 13, lineHeight: 19, marginTop: 8, marginBottom: compact ? 12 : 21 }}>Choose a few. Your picks shape what shows up on Home.</Text>
             <ScrollView
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', gap: 9, paddingBottom: 12 }}
-              style={{ flexGrow: 0 }}
+              contentContainerStyle={{ flexDirection: 'row', flexWrap: 'wrap', alignContent: 'flex-start', gap: 8, paddingBottom: 12 }}
+              style={{ flex: 1 }}
             >
               {GENRES.map((genre) => {
                 const selected = selectedGenres.includes(genre.slug);
@@ -235,7 +239,7 @@ export default function FirstRunExperience({
                     accessibilityLabel={`${genre.label}${selected ? ', selected' : ''}`}
                     testID={`first-run-genre-${genre.slug}`}
                     style={({ pressed }) => ({
-                      minHeight: 45,
+                      minHeight: compact ? 41 : 45,
                       flexDirection: 'row',
                       alignItems: 'center',
                       gap: 7,
@@ -262,7 +266,7 @@ export default function FirstRunExperience({
               <Ionicons name="download-outline" size={30} color={colors.primary} />
             </View>
             <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 10, letterSpacing: 2.2 }}>READY WHEN YOU ARE</Text>
-            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: 31, lineHeight: 37, marginTop: 9 }}>Take it offline.</Text>
+            <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: compact ? 28 : 31, lineHeight: compact ? 33 : 37, marginTop: 9 }}>Take it offline.</Text>
             <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 14, lineHeight: 21, marginTop: 10, marginBottom: 22 }}>
               On Android, background transfers keep running while Moviehub is in the background.
             </Text>
@@ -283,7 +287,7 @@ export default function FirstRunExperience({
           </Animated.View>
         )}
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: compact ? 7 : 12 }}>
           {step > 0 ? (
             <Pressable
               onPress={goBack}
@@ -291,7 +295,7 @@ export default function FirstRunExperience({
               accessibilityLabel="Go back"
               testID="first-run-back"
               hitSlop={8}
-              style={({ pressed }) => ({ width: 54, height: 54, borderRadius: 19, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.72 : 1 })}
+              style={({ pressed }) => ({ width: compact ? 48 : 54, height: compact ? 48 : 54, borderRadius: 17, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card, alignItems: 'center', justifyContent: 'center', opacity: pressed ? 0.72 : 1 })}
             >
               <Ionicons name="arrow-back" size={20} color={colors.foreground} />
             </Pressable>
@@ -304,7 +308,7 @@ export default function FirstRunExperience({
               accessibilityRole="button"
               accessibilityLabel={downloadAlertsEnabled ? 'Download alerts enabled' : requestingAlerts ? 'Requesting notification permission' : 'Enable download alerts'}
               testID="first-run-enable-alerts"
-              style={({ pressed }) => ({ flex: 1, minHeight: 54, borderRadius: 19, borderWidth: 1, borderColor: downloadAlertsEnabled ? `${colors.primary}6B` : colors.border, backgroundColor: downloadAlertsEnabled ? `${colors.primary}21` : colors.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, opacity: pressed ? 0.76 : requestingAlerts ? 0.64 : 1 })}
+              style={({ pressed }) => ({ flex: 1, minHeight: compact ? 48 : 54, borderRadius: 17, borderWidth: 1, borderColor: downloadAlertsEnabled ? `${colors.primary}6B` : colors.border, backgroundColor: downloadAlertsEnabled ? `${colors.primary}21` : colors.card, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, opacity: pressed ? 0.76 : requestingAlerts ? 0.64 : 1 })}
             >
               <Ionicons name={downloadAlertsEnabled ? 'checkmark-circle-outline' : 'notifications-outline'} size={18} color={downloadAlertsEnabled ? colors.primary : colors.foreground} />
               <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>{downloadAlertsEnabled ? 'Alerts enabled' : requestingAlerts ? 'Requesting…' : 'Enable alerts'}</Text>
@@ -318,7 +322,7 @@ export default function FirstRunExperience({
             accessibilityRole="button"
             accessibilityLabel={isPermissionStep ? 'Finish setup' : 'Next'}
             testID={isPermissionStep ? 'first-run-finish' : 'first-run-next'}
-            style={({ pressed }) => ({ minWidth: isPermissionStep ? 112 : 148, height: 54, paddingHorizontal: 19, borderRadius: 19, backgroundColor: colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}
+            style={({ pressed }) => ({ minWidth: isPermissionStep ? 108 : 132, height: compact ? 48 : 54, paddingHorizontal: 17, borderRadius: 17, backgroundColor: colors.primary, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9, opacity: pressed ? 0.84 : 1, transform: [{ scale: pressed ? 0.98 : 1 }] })}
           >
             <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 14 }}>{isPermissionStep ? 'Finish' : 'Next'}</Text>
             <Ionicons name={isPermissionStep ? 'checkmark' : 'arrow-forward'} size={17} color={colors.primaryForeground} />
@@ -336,7 +340,7 @@ export default function FirstRunExperience({
             <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_500Medium', fontSize: 12 }}>Not now — finish without alerts</Text>
           </Pressable>
         ) : (
-          <View style={{ height: 38 }} />
+          <View style={{ height: compact ? 18 : 38 }} />
         )}
       </View>
     </View>

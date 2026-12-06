@@ -16,6 +16,7 @@
     "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:pluto": "node scripts/test-pluto-flow.mjs",
     "test:sports-playback": "node scripts/test-sports-playback.mjs",
+    "test:first-run": "node scripts/test-first-run-flow.mjs",
     "test:retired-live-tv": "node scripts/test-retired-live-tv-navigation.mjs",
     "test:local-video-preview": "node scripts/test-local-video-preview.mjs",
     "test:player-buffering": "node scripts/test-player-buffering.mjs",

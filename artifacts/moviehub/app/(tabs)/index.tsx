@@ -568,6 +568,10 @@ export default function Home() {
   }, [isReady, preferences.appTourComplete, preferences.onboardingComplete]);
 
   useEffect(() => {
+    setTourCardLayout({ width: 0, height: 0 });
+  }, [tourStep]);
+
+  useEffect(() => {
     setTourAnchors(getTourAnchors());
     return subscribeToTourAnchors((route, frame) => {
       setTourAnchors((current) => {
@@ -589,15 +593,21 @@ export default function Home() {
   const holeHeight = (targetFrame?.height ?? 0) + holePadding * 2;
   const holeRight = Math.min(screenWidth, holeLeft + holeWidth);
   const holeBottom = Math.min(screenHeight, holeTop + holeHeight);
-  const tourCardWidth = Math.min(400, screenWidth - 24);
+  const tourCardWidth = Math.max(0, Math.min(400, screenWidth - 32));
   const tourCardLeft = Math.max(16, Math.min(
     (targetFrame?.x ?? screenWidth / 2) + (targetFrame?.width ?? 0) / 2 - tourCardLayout.width / 2,
-    screenWidth - tourCardLayout.width - 16,
+    screenWidth - tourCardWidth - 16,
   ));
-  const tourCardTop = Math.max(
-    insets.top + 12,
-    holeTop - tourCardLayout.height - 18,
-  );
+  const safeTop = insets.top + 12;
+  const safeBottom = screenHeight - insets.bottom - 12;
+  const aboveTop = holeTop - tourCardLayout.height - 16;
+  const belowTop = holeBottom + 16;
+  const cardFitsAbove = aboveTop >= safeTop;
+  const cardFitsBelow = belowTop + tourCardLayout.height <= safeBottom;
+  const tourCardAbove = cardFitsAbove || !cardFitsBelow;
+  const tourCardTop = tourCardAbove
+    ? Math.max(safeTop, aboveTop)
+    : Math.min(belowTop, safeBottom - tourCardLayout.height);
 
   return (
     <>
@@ -947,9 +957,11 @@ export default function Home() {
               pointerEvents="none"
               style={{
                 position: 'absolute',
-                top: tourCardTop + tourCardLayout.height + 7,
+                top: tourCardAbove ? tourCardTop + tourCardLayout.height + 7 : holeBottom + 7,
                 left: (targetFrame.x + targetFrame.width / 2) - 1,
-                height: Math.max(0, holeTop - (tourCardTop + tourCardLayout.height + 7)),
+                height: Math.max(0, tourCardAbove
+                  ? holeTop - (tourCardTop + tourCardLayout.height + 7)
+                  : tourCardTop - (holeBottom + 7)),
                 width: 2,
                 backgroundColor: 'rgba(255,255,255,.72)',
               }}
