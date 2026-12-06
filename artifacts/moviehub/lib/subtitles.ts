@@ -1,4 +1,5 @@
 export type CaptionCue = { start: number; end: number; text: string };
+export type SubtitleFileFormat = 'srt' | 'vtt';
 
 export type SubtitleSelection =
   | { source: 'off' }
@@ -38,6 +39,60 @@ export function selectLocalSubtitles(text: string, language: string): SubtitleSe
 
 export function selectUrlSubtitles(url: string, language: string): SubtitleSelection {
   return { source: 'url', url, language };
+}
+
+export function getSubtitleMediaKey(
+  subjectId: string,
+  kind: string,
+  season: number,
+  episode: number,
+  downloadId = '',
+): string {
+  const subject = String(subjectId || '').trim();
+  if (subject) {
+    const encodedSubject = encodeURIComponent(subject);
+    if (kind.toLowerCase() === 'series') {
+      return `series:${encodedSubject}:s${Math.max(1, Math.floor(season || 1))}:e${Math.max(1, Math.floor(episode || 1))}`;
+    }
+    return `movie:${encodedSubject}`;
+  }
+  return downloadId ? `download:${encodeURIComponent(downloadId)}` : '';
+}
+
+function normalizeSubtitleLanguage(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase();
+}
+
+export function findPreferredSubtitle<T extends { language?: string; code?: string }>(
+  tracks: T[],
+  preferredLanguage: string,
+): T | undefined {
+  const preferred = normalizeSubtitleLanguage(preferredLanguage);
+  if (!preferred) return undefined;
+  return tracks.find((track) => (
+    normalizeSubtitleLanguage(String(track.language || '')) === preferred
+    || normalizeSubtitleLanguage(String(track.code || '')) === preferred
+  )) || tracks.find((track) => normalizeSubtitleLanguage(String(track.language || '')).startsWith(`${preferred} `));
+}
+
+export function detectSubtitleFormat(content: string, sourceUrl = ''): SubtitleFileFormat | null {
+  const normalized = content.replace(/^\uFEFF/, '').trimStart();
+  if (/^WEBVTT(?:\s|$)/i.test(normalized)) return 'vtt';
+  if (/^(?:\d+\s*\n)?\d{1,2}:\d{2}(?::\d{2})?[,.]\d+\s*-->/m.test(normalized)) return 'srt';
+  try {
+    const path = new URL(sourceUrl).pathname.toLocaleLowerCase();
+    if (path.endsWith('.vtt')) return 'vtt';
+    if (path.endsWith('.srt')) return 'srt';
+  } catch {
+    // Content validation is authoritative when the URL has no file extension.
+  }
+  return null;
 }
 
 export function getActiveCaption(

@@ -37,6 +37,8 @@ import {
   normalizeDownloadResolution,
 } from '@/lib/downloadVariants';
 import { buildPlaybackSeasons, loadEpisodeSizes } from '@/lib/playbackSeasons';
+import { saveProviderSubtitle } from '@/lib/savedSubtitles';
+import { findPreferredSubtitle, getSubtitleMediaKey } from '@/lib/subtitles';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { useWatchHistory } from '@/lib/WatchHistory';
 import { Loading, Problem, Rail } from '@/lib/ui';
@@ -220,6 +222,36 @@ export default function MovieDetails() {
     title,
   ]);
 
+  const savePreferredSubtitleForMedia = async (
+    stream: Stream,
+    targetSubject: Movie,
+    targetSeason: number,
+    targetEpisode: number,
+    targetTitle: string,
+  ): Promise<string | null> => {
+    const preferredLanguage = preferences.preferredSubtitleLanguage;
+    if (!preferredLanguage) return null;
+    const tracks = stream.subtitles?.length
+      ? stream.subtitles
+      : await getSubtitles(targetSubject, stream, targetSeason, targetEpisode);
+    const match = findPreferredSubtitle(tracks, preferredLanguage);
+    if (!match) return null;
+    const mediaKey = getSubtitleMediaKey(
+      String(targetSubject.subjectId),
+      targetSubject.subjectType === 2 ? 'series' : 'movie',
+      targetSeason,
+      targetEpisode,
+    );
+    const saved = await saveProviderSubtitle({
+      mediaKey,
+      mediaTitle: targetTitle,
+      language: match.language,
+      code: match.code,
+      sourceUrl: match.url,
+    });
+    return saved.file.language;
+  };
+
   useEffect(() => {
     if (playbackSeasons.length && !playbackSeasons.some((item) => item.number === season)) {
       setSeason(playbackSeasons[0].number);
@@ -374,7 +406,23 @@ export default function MovieDetails() {
         stream.headers,
       );
       if (!started) return;
-      const message = isSeries ? 'The episode is downloading.' : 'The movie is downloading.';
+      let message = isSeries ? 'The episode is downloading.' : 'The movie is downloading.';
+      if (preferences.preferredSubtitleLanguage) {
+        try {
+          const savedLanguage = await savePreferredSubtitleForMedia(
+            stream,
+            playbackSubject || subject,
+            sourceSeason,
+            sourceEpisode,
+            title,
+          );
+          message += savedLanguage
+            ? ` ${savedLanguage} subtitles were saved for offline playback.`
+            : ` No ${preferences.preferredSubtitleLanguage} subtitle track was provided.`;
+        } catch {
+          message += ' The preferred subtitle could not be saved.';
+        }
+      }
       setDownloadNotice(message);
       Alert.alert('Download started', message, [
         { text: 'Keep browsing', style: 'cancel' },
@@ -403,6 +451,8 @@ export default function MovieDetails() {
     setDownloadProgress({ current: 0, total: episodeNumbers.length });
     const failedEpisodes: number[] = [];
     let queued = 0;
+    let subtitlesSaved = 0;
+    let subtitlesUnavailable = 0;
     const selectedResolution = normalizeDownloadResolution(selectedStream.quality);
 
     try {
@@ -450,17 +500,42 @@ export default function MovieDetails() {
             audioLabel: selectedAudioLabel,
             resolution: normalizeDownloadResolution(stream.quality),
           }, stream.headers);
-          if (started) queued += 1;
+          if (started) {
+            queued += 1;
+            if (preferences.preferredSubtitleLanguage) {
+              try {
+                const savedLanguage = await savePreferredSubtitleForMedia(
+                  stream,
+                  playbackSubject,
+                  sourceSeason,
+                  episodeNumber,
+                  `${title} S${season} E${episodeNumber} · ${episodeTitle}`,
+                );
+                if (savedLanguage) subtitlesSaved += 1;
+                else subtitlesUnavailable += 1;
+              } catch {
+                subtitlesUnavailable += 1;
+              }
+            }
+          }
           else failedEpisodes.push(episodeNumber);
         }
         setDownloadProgress({ current: Math.min(offset + batch.length, episodeNumbers.length), total: episodeNumbers.length });
       }
 
       if (queued) {
-        setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.`);
+        const subtitleNotice = preferences.preferredSubtitleLanguage
+          ? subtitlesSaved
+            ? ` ${subtitlesSaved} preferred subtitle file${subtitlesSaved === 1 ? '' : 's'} saved.`
+            : ''
+          : '';
+        const unavailableNotice = subtitlesUnavailable
+          ? ` ${subtitlesUnavailable} preferred subtitle track${subtitlesUnavailable === 1 ? ' was' : 's were'} unavailable or could not be saved.`
+          : '';
+        setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.${subtitleNotice}${unavailableNotice}`);
         Alert.alert(
           'Downloads started',
-          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.`,
+          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${subtitleNotice}${unavailableNotice}`,
           [
             { text: 'Keep browsing', style: 'cancel' },
             createViewDownloadsAction((route) => router.push(route as never)),

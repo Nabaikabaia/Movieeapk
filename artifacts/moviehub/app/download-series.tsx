@@ -11,7 +11,7 @@ import { DownloadItem, SaveToDevicePermissionError, useDownloads, saveToDevice }
 import DownloadActionSheet from '@/components/DownloadActionSheet';
 import { PlaybackOptionsPanel } from '@/components/PlaybackOptionsPanel';
 import type { AudioOption, Movie } from '@/lib/providers';
-import { findMovies, getDetails, getStreams } from '@/lib/providers';
+import { findMovies, getDetails, getStreams, getSubtitles } from '@/lib/providers';
 import { buildPlaybackSeasons, loadEpisodeSizes } from '@/lib/playbackSeasons';
 import {
   findMatchingDownloadVariant,
@@ -19,6 +19,9 @@ import {
   getDownloadAudioVariantKey,
   normalizeDownloadResolution,
 } from '@/lib/downloadVariants';
+import { saveProviderSubtitle } from '@/lib/savedSubtitles';
+import { findPreferredSubtitle, getSubtitleMediaKey } from '@/lib/subtitles';
+import { useUserPreferences } from '@/lib/UserPreferences';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { episodeBelongsToSeries, getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
 import { createViewDownloadsAction } from '@/lib/downloadNavigation';
@@ -31,6 +34,7 @@ export default function DownloadSeriesScreen() {
   const colors = useColors();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { preferences } = useUserPreferences();
   const params = useLocalSearchParams<{ seriesKey?: string | string[]; seriesTitle?: string | string[]; posterUrl?: string | string[]; detailPath?: string | string[] }>();
   const seriesKey = Array.isArray(params.seriesKey) ? params.seriesKey[0] : params.seriesKey;
   const seriesTitle = Array.isArray(params.seriesTitle) ? params.seriesTitle[0] : params.seriesTitle;
@@ -240,6 +244,8 @@ export default function DownloadSeriesScreen() {
     const selectedResolution = normalizeDownloadResolution(selectedStream.quality);
     let queued = 0;
     let failed = 0;
+    let subtitlesSaved = 0;
+    let subtitlesUnavailable = 0;
 
     try {
       for (let offset = 0; offset < episodeNumbers.length; offset += 3) {
@@ -292,17 +298,46 @@ export default function DownloadSeriesScreen() {
             },
             source.headers,
           );
-          if (started) queued += 1;
-          else failed += 1;
+          if (started) {
+            queued += 1;
+            if (preferences.preferredSubtitleLanguage) {
+              try {
+                const subtitleTracks = source.subtitles?.length
+                  ? source.subtitles
+                  : await getSubtitles(playbackSubject, source, season, episodeNumber);
+                const preferred = findPreferredSubtitle(subtitleTracks, preferences.preferredSubtitleLanguage);
+                if (preferred) {
+                  await saveProviderSubtitle({
+                    mediaKey: getSubtitleMediaKey(String(playbackSubject.subjectId), 'series', season, episodeNumber),
+                    mediaTitle: baseTitle,
+                    language: preferred.language,
+                    code: preferred.code,
+                    sourceUrl: preferred.url,
+                  });
+                  subtitlesSaved += 1;
+                } else {
+                  subtitlesUnavailable += 1;
+                }
+              } catch {
+                subtitlesUnavailable += 1;
+              }
+            }
+          } else failed += 1;
         }
         setDownloadProgress({ current: Math.min(offset + batch.length, episodeNumbers.length), total: episodeNumbers.length });
       }
 
       if (queued) {
-        setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.`);
+        const subtitleNotice = subtitlesSaved
+          ? ` ${subtitlesSaved} preferred subtitle file${subtitlesSaved === 1 ? '' : 's'} saved.`
+          : '';
+        const unavailableNotice = subtitlesUnavailable
+          ? ` ${subtitlesUnavailable} preferred subtitle track${subtitlesUnavailable === 1 ? ' was' : 's were'} unavailable or could not be saved.`
+          : '';
+        setDownloadNotice(`${queued} episode download${queued === 1 ? '' : 's'} started. Track progress in Downloads.${subtitleNotice}${unavailableNotice}`);
         Alert.alert(
           'Downloads started',
-          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${failed ? ` ${failed} could not be started for the selected audio and resolution.` : ''}`,
+          `${queued} episode download${queued === 1 ? ' is' : 's are'} underway.${failed ? ` ${failed} could not be started for the selected audio and resolution.` : ''}${subtitleNotice}${unavailableNotice}`,
           [createViewDownloadsAction((route) => router.push(route as never))],
         );
         setSelectedDownloadEpisodes([]);
@@ -341,6 +376,9 @@ export default function DownloadSeriesScreen() {
         season: identity?.season ? String(identity.season) : '',
         episode: identity?.episode ? String(identity.episode) : '',
         kind: 'series',
+        id: String(item.sourceSubjectId || item.seriesKey || ''),
+        detailPath: String(item.sourceDetailPath || item.seriesDetailPath || ''),
+        subjectType: '2',
         url: item.localUri || item.uri,
         local: '1',
         partial: partial ? '1' : '0',

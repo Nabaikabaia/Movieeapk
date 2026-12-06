@@ -11,6 +11,7 @@ import {
 const defaults = {
   downloadNetwork: 'any',
   preferredGenres: [],
+  preferredSubtitleLanguage: '',
   downloadCompleteNotifications: false,
   parentalControlsEnabled: true,
   onboardingComplete: false,
@@ -23,11 +24,13 @@ const legacy = parseStoredUserPreferences(JSON.stringify({
   downloadCompleteNotifications: true,
   parentalControlsEnabled: false,
   onboardingComplete: true,
+  preferredSubtitleLanguage: '  French  ',
 }), defaults);
 assert.equal(legacy.dirty, true, 'legacy guest settings must be preserved for first sign-in');
 assert.equal(legacy.preferences.downloadNetwork, 'wifi');
 assert.deepEqual(legacy.preferences.preferredGenres, ['action', 'drama']);
 assert.equal(legacy.preferences.parentalControlsEnabled, false);
+assert.equal(legacy.preferences.preferredSubtitleLanguage, 'French', 'the subtitle download preference should persist locally');
 assert.equal(legacy.preferences.appTourComplete, false);
 
 const stored = parseStoredUserPreferences(JSON.stringify({
@@ -58,6 +61,7 @@ assert.equal(merged.downloadNetwork, 'cellular');
 assert.deepEqual(merged.preferredGenres, ['drama', 'thriller']);
 assert.equal(merged.onboardingComplete, true, 'local-only fields must not be replaced by cloud settings');
 assert.equal(merged.appTourComplete, false);
+assert.equal(merged.preferredSubtitleLanguage, 'French', 'subtitle language remains on the device instead of syncing to the account');
 assert.equal(
   areSyncedUserPreferencesEqual(toSyncedUserPreferences(merged), cloud),
   true,

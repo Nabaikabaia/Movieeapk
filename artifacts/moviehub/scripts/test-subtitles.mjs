@@ -22,6 +22,9 @@ function loadTypeScriptModule(filename) {
 try {
   const {
     adjustSubtitleFontSize,
+    detectSubtitleFormat,
+    findPreferredSubtitle,
+    getSubtitleMediaKey,
     getActiveCaption,
     parseCaptions,
     selectLocalSubtitles,
@@ -112,6 +115,18 @@ try {
   assert.equal(adjustSubtitleFontSize(17, 1), 18);
   assert.deepEqual(SUBTITLE_COLORS.map(({ value }) => value), ['#ffffff', '#ffe66d', '#8be9fd']);
   assert.deepEqual(SUBTITLE_POSITIONS, ['bottom', 'middle', 'top']);
+  assert.equal(getSubtitleMediaKey('movie-42', 'movie', 0, 0), 'movie:movie-42');
+  assert.equal(getSubtitleMediaKey('series-42', 'series', 2, 7), 'series:series-42:s2:e7');
+  assert.equal(getSubtitleMediaKey('', 'movie', 0, 0, 'download-4'), 'download:download-4');
+  assert.equal(findPreferredSubtitle([
+    { language: 'French', code: 'fr' },
+    { language: 'English', code: 'en' },
+  ], 'en')?.language, 'English');
+  assert.equal(findPreferredSubtitle([{ language: 'Portuguese (Brazil)', code: 'pt-BR' }], 'Portuguese')?.code, 'pt-BR');
+  assert.equal(detectSubtitleFormat(srt, 'https://subtitles.invalid/file'), 'srt');
+  assert.equal(detectSubtitleFormat(vtt, 'https://subtitles.invalid/file'), 'vtt');
+  assert.equal(detectSubtitleFormat('not a caption file', 'https://subtitles.invalid/file.srt'), 'srt');
+  assert.equal(detectSubtitleFormat('not a caption file', 'https://subtitles.invalid/file'), null);
 
   const playerSource = readFileSync(path.join(projectDir, 'app', 'player.tsx'), 'utf8');
   for (const helper of [
@@ -127,8 +142,25 @@ try {
   }
   assert.match(playerSource, /SUBTITLE_COLORS\.map/);
   assert.match(playerSource, /SUBTITLE_POSITIONS\.map/);
+  assert.match(playerSource, /testID="player-subtitles"/, 'the player should expose a direct subtitle control');
+  assert.match(playerSource, /testID={`save-subtitle-\$\{index\}`}/, 'provider tracks should be downloadable from the player');
+  assert.match(playerSource, /testID={`saved-subtitle-\$\{file\.id\}`}/, 'saved tracks should remain selectable offline');
+  assert.match(playerSource, /setPreferredSubtitleLanguage\(language\)/, 'subtitle language preference should persist for future downloads');
+  assert.match(playerSource, /selectLocalSubtitles\(result\.content, result\.file\.language\)/, 'a downloaded subtitle should apply to the current playback without replacing the video');
+  assert.match(playerSource, /getSavedSubtitleFiles\(subtitleMediaKey\)/, 'saved tracks should be loaded for the current movie or episode');
 
-  console.log('Subtitle checks passed: SRT/WebVTT parsing, malformed and empty files, exclusive source selection, stale-caption suppression, and supported style values.');
+  const savedSubtitleSource = readFileSync(path.join(projectDir, 'lib', 'savedSubtitles.ts'), 'utf8');
+  assert.match(savedSubtitleSource, /MAX_SUBTITLE_BYTES\s*=\s*5\s*\*\s*1024\s*\*\s*1024/);
+  assert.match(savedSubtitleSource, /parseCaptions\(content\)/, 'only valid SRT or WebVTT content should be saved');
+  assert.match(savedSubtitleSource, /STORAGE_KEY/);
+  assert.doesNotMatch(savedSubtitleSource, /sourceUrl:\s*input\.sourceUrl/, 'provider URLs should not be persisted in the saved subtitle index');
+  const detailsSource = readFileSync(path.join(projectDir, 'app', 'movie.tsx'), 'utf8');
+  assert.match(detailsSource, /savePreferredSubtitleForMedia/);
+  assert.match(detailsSource, /preferences\.preferredSubtitleLanguage/);
+  const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
+  assert.match(seriesSource, /preferences\.preferredSubtitleLanguage/);
+
+  console.log('Subtitle checks passed: SRT/WebVTT parsing, offline association, provider downloads, preferred-language matching, and in-place playback switching.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

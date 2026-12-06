@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -27,13 +28,15 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { useColors } from '@/hooks/useColors';
-import { getStreams, Movie, verifyPluto } from '@/lib/providers';
+import { getStreams, getSubtitles, Movie, verifyPluto } from '@/lib/providers';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { shouldShowBufferingIndicator } from '@/lib/playerBuffering';
 import { useDownloads } from '@/lib/Downloads';
 import { useQuery } from '@tanstack/react-query';
 import {
   adjustSubtitleFontSize,
+  findPreferredSubtitle,
+  getSubtitleMediaKey,
   getActiveCaption,
   parseCaptions,
   CaptionCue,
@@ -47,9 +50,18 @@ import {
   SUBTITLE_COLORS,
   SUBTITLE_POSITIONS,
 } from '@/lib/subtitles';
+import {
+  getSavedSubtitleFiles,
+  readSavedSubtitleText,
+  removeSavedSubtitleFile,
+  saveProviderSubtitle,
+  type SavedSubtitleFile,
+} from '@/lib/savedSubtitles';
 import { NabeesOrbitMark } from '@/lib/ui';
 import { MOVIEBOX_STREAM_HEADERS } from '@/lib/config';
 import { RotateToLandscapeButton, SwipeFeedbackOverlay } from '@/components/PlayerEnhancementOverlays';
+import { getDownloadAudioLabel, getDownloadAudioVariantKey, normalizeDownloadResolution } from '@/lib/downloadVariants';
+import { useUserPreferences } from '@/lib/UserPreferences';
 
 const speedSteps = [1, 1.25, 1.5, 1.75, 2];
 
@@ -132,9 +144,17 @@ export default function Player() {
   const routeSources = parsePlayerSources(params.sources);
   const title = String(params.title || 'Now playing');
   const { items: downloadItems, start, updatePlaybackProgress } = useDownloads();
+  const { preferences, setPreferredSubtitleLanguage } = useUserPreferences();
   const isLocal = params.local === '1';
   const isPartialDownload = params.partial === '1';
   const activeDownload = downloadItems.find((item) => item.id === String(params.downloadId || ''));
+  const subtitleMediaKey = getSubtitleMediaKey(
+    String(params.id || activeDownload?.sourceSubjectId || activeDownload?.seriesKey || activeDownload?.baseTitle || ''),
+    mediaKind,
+    Number(params.season || activeDownload?.season || 1),
+    Number(params.episode || activeDownload?.episode || 1),
+    String(params.downloadId || ''),
+  );
   const episodeNumbers = String(params.episodeNumbers || '')
     .split(',')
     .map((value) => Number(value))
@@ -170,6 +190,8 @@ export default function Player() {
   });
   const [nativeSubtitleTracks, setNativeSubtitleTracks] = useState<any[]>([]);
   const [subtitleLoadError, setSubtitleLoadError] = useState('');
+  const [savedSubtitleFiles, setSavedSubtitleFiles] = useState<SavedSubtitleFile[]>([]);
+  const [savingSubtitleUrl, setSavingSubtitleUrl] = useState('');
   const [subtitleUrlModalOpen, setSubtitleUrlModalOpen] = useState(false);
   const [subtitleUrlInput, setSubtitleUrlInput] = useState('');
   const [subtitleUrlError, setSubtitleUrlError] = useState('');
@@ -605,6 +627,18 @@ export default function Player() {
   const subtitleOptions = [...new Map(
     (sourceQuery.data || []).flatMap((stream) => stream.subtitles || []).map((subtitle) => [subtitle.url, subtitle]),
   ).values()];
+  useEffect(() => {
+    let active = true;
+    setSavedSubtitleFiles([]);
+    setSubtitleLoadError('');
+    if (!subtitleMediaKey) return undefined;
+    void getSavedSubtitleFiles(subtitleMediaKey)
+      .then((files) => { if (active) setSavedSubtitleFiles(files); })
+      .catch(() => {
+        if (active) setSubtitleLoadError('Saved subtitles could not be listed on this device.');
+      });
+    return () => { active = false; };
+  }, [subtitleMediaKey]);
   const progress = duration > 0 && Number.isFinite(duration) ? Math.min(1, currentTime / duration) : 0;
   const bufferedProgress = duration > 0 && Number.isFinite(duration) ? Math.min(1, bufferedTime / duration) : 0;
   const isBuffering = shouldShowBufferingIndicator({
@@ -693,6 +727,83 @@ export default function Player() {
     setSubtitleLoadError('');
     setSettingsOpen(false);
     revealControls();
+  };
+
+  const downloadSubtitleTrack = async (subtitle: { language: string; code: string; url: string }) => {
+    if (!subtitleMediaKey || savingSubtitleUrl) {
+      if (!subtitleMediaKey) setSubtitleLoadError('This video could not be linked to a saved subtitle file.');
+      return;
+    }
+    setSavingSubtitleUrl(subtitle.url);
+    setSubtitleLoading(true);
+    setSubtitleLoadError('');
+    try {
+      const result = await saveProviderSubtitle({
+        mediaKey: subtitleMediaKey,
+        mediaTitle: title,
+        language: subtitle.language,
+        code: subtitle.code,
+        sourceUrl: subtitle.url,
+      });
+      setSavedSubtitleFiles((current) => [
+        result.file,
+        ...current.filter((file) => !(
+          file.language.toLocaleLowerCase() === result.file.language.toLocaleLowerCase()
+          && file.code.toLocaleLowerCase() === result.file.code.toLocaleLowerCase()
+        )),
+      ]);
+      player.subtitleTrack = null;
+      setSubtitleSelection(selectLocalSubtitles(result.content, result.file.language));
+      setSubtitleLoadError('');
+      setSettingsOpen(false);
+      revealControls();
+    } catch (error) {
+      setSubtitleLoadError(userSafeErrorMessage(error, 'The subtitle could not be saved. Check your connection and retry.'));
+    } finally {
+      setSubtitleLoading(false);
+      setSavingSubtitleUrl('');
+    }
+  };
+
+  const chooseSavedSubtitle = async (file: SavedSubtitleFile) => {
+    setSubtitleLoading(true);
+    setSubtitleLoadError('');
+    try {
+      const content = await readSavedSubtitleText(file);
+      if (!parseCaptions(content).length) {
+        setSubtitleLoadError('No supported SRT or WebVTT captions were found in that saved file.');
+        return;
+      }
+      player.subtitleTrack = null;
+      setSubtitleSelection(selectLocalSubtitles(content, file.language));
+      setSubtitleLoadError('');
+      setSettingsOpen(false);
+      revealControls();
+    } catch (error) {
+      setSubtitleLoadError(userSafeErrorMessage(error, 'That saved subtitle could not be opened.'));
+    } finally {
+      setSubtitleLoading(false);
+    }
+  };
+
+  const deleteSavedSubtitle = async (file: SavedSubtitleFile) => {
+    try {
+      await removeSavedSubtitleFile(file.id);
+      setSavedSubtitleFiles((current) => current.filter((item) => item.id !== file.id));
+      if (subtitleSelection.source === 'local' && subtitleSelection.language === file.language) {
+        setSubtitleSelection(selectSubtitlesOff());
+      }
+    } catch {
+      setSubtitleLoadError('The saved subtitle could not be removed from this device.');
+    }
+  };
+
+  const setPreferredLanguage = (language: string) => {
+    setPreferredSubtitleLanguage(language);
+    setPlayerNotice(language
+      ? `${language} will be saved with future video downloads when the provider supplies it.`
+      : 'Automatic subtitle downloads are off.');
+    setTimeout(() => setPlayerNotice(''), 2600);
   };
 
   const chooseNativeSubtitle = (track?: any) => {
@@ -874,6 +985,83 @@ export default function Player() {
       setPlutoRetry((attempt) => attempt + 1);
     } else {
       void sourceQuery.refetch();
+    }
+  };
+  const downloadCurrentVideo = async () => {
+    if (!url || isLocal || isPartialDownload) return;
+    const sourceStream = sourceQuery.data?.find((stream) => stream.url === url)
+      || sourceQuery.data?.find((stream) => String(stream.quality) === selectedQuality)
+      || sourceQuery.data?.[0];
+    const isSeriesDownload = mediaKind === 'series';
+    const season = Number(params.season || 1);
+    const episode = Number(params.episode || 1);
+    const episodeTitle = String(params.episodeTitle || `Episode ${String(episode).padStart(2, '0')}`);
+    const baseTitle = isSeriesDownload ? `${title} S${season} E${episode} · ${episodeTitle}` : title;
+    const audioVariantKey = getDownloadAudioVariantKey(activeAudioId, audioTracks);
+    const audioLabel = getDownloadAudioLabel(activeAudioId, audioTracks);
+    const resolution = normalizeDownloadResolution(selectedQuality || sourceStream?.quality || params.quality || '');
+    const sourceSubjectId = String(params.id || '');
+    const sourceDetailPath = String(params.detailPath || '');
+    const metadata = {
+      ...(isSeriesDownload ? {
+        seriesKey: sourceSubjectId || sourceDetailPath || title,
+        seriesTitle: title,
+        seriesDetailPath: sourceDetailPath,
+        season,
+        episode,
+        episodeTitle,
+      } : {}),
+      posterUrl: String(params.posterUrl || ''),
+      sourceSubjectId,
+      sourceDetailPath,
+      baseTitle,
+      audioVariantKey,
+      audioLabel,
+      resolution,
+    };
+    const audioSuffix = audioVariantKey === 'auto' ? '' : ` · ${audioLabel}`;
+    try {
+      const started = await start(`${baseTitle}${audioSuffix} · ${selectedQuality || sourceStream?.quality || 'Auto'}`, url, metadata, sourceStream?.headers);
+      if (!started) return;
+      let notice = 'The video is downloading. Track progress in Downloads.';
+      if (preferences.preferredSubtitleLanguage && sourceStream) {
+        try {
+          let subtitleTracks = sourceStream.subtitles || [];
+          if (!subtitleTracks.length && sourceSubjectId) {
+            subtitleTracks = await getSubtitles({
+              subjectId: sourceSubjectId,
+              title,
+              subjectType: Number(params.subjectType || (isSeriesDownload ? 2 : 1)),
+              detailPath: sourceDetailPath,
+            } as Movie, sourceStream, isSeriesDownload ? season : 0, isSeriesDownload ? episode : 0);
+          }
+          const preferred = findPreferredSubtitle(subtitleTracks, preferences.preferredSubtitleLanguage);
+          if (preferred) {
+            const mediaKey = getSubtitleMediaKey(
+              sourceSubjectId,
+              isSeriesDownload ? 'series' : 'movie',
+              season,
+              episode,
+            );
+            await saveProviderSubtitle({
+              mediaKey,
+              mediaTitle: baseTitle,
+              language: preferred.language,
+              code: preferred.code,
+              sourceUrl: preferred.url,
+            });
+            notice += ` ${preferred.language} subtitles were saved for offline playback.`;
+          } else {
+            notice += ` No ${preferences.preferredSubtitleLanguage} subtitle track was provided.`;
+          }
+        } catch {
+          notice += ' The preferred subtitle could not be saved.';
+        }
+      }
+      setPlayerNotice(notice);
+      Alert.alert('Download started', notice);
+    } catch (error) {
+      setPlayerNotice(userSafeErrorMessage(error, 'The video download could not be started.'));
     }
   };
   const navigateEpisode = (target?: number) => {
@@ -1084,6 +1272,22 @@ export default function Player() {
                 {!audioTracks.length ? <Text style={styles.settingsHint}>Using the audio included with this stream.</Text> : null}
 
                 <Text style={styles.settingSection}>SUBTITLES</Text>
+                {preferences.preferredSubtitleLanguage ? (
+                  <View style={[styles.settingOption, { minHeight: 38 }]}>
+                    <Text style={[styles.settingOptionLabel, { flex: 1 }]}>Future downloads: {preferences.preferredSubtitleLanguage}</Text>
+                    <Pressable
+                      onPress={() => setPreferredLanguage('')}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear preferred subtitle language"
+                      testID="clear-preferred-subtitle"
+                      style={styles.subtitleStyleButton}
+                    >
+                      <Ionicons name="close" size={15} color="#fff" />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Text style={styles.settingsHint}>Choose a provider language’s star to save it with future downloads.</Text>
+                )}
                 <Pressable onPress={() => chooseNativeSubtitle()} style={styles.settingOption}>
                   <Text style={styles.settingOptionLabel}>Off</Text>
                   {subtitleSelection.source === 'off' ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
@@ -1098,19 +1302,72 @@ export default function Player() {
                     </Pressable>
                   );
                 })}
-                {subtitleOptions.map((subtitle) => (
-                  <Pressable key={subtitle.url} onPress={() => chooseSubtitle(subtitle.url, subtitle.language)} style={styles.settingOption}>
-                    <Text numberOfLines={1} style={styles.settingOptionLabel}>{subtitle.language || 'Subtitles'}</Text>
-                    {subtitleSelection.source === 'provider' && subtitleSelection.url === subtitle.url ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
-                  </Pressable>
-                ))}
+                {subtitleOptions.map((subtitle, index) => {
+                  const language = subtitle.language || 'Subtitle';
+                  const selected = subtitleSelection.source === 'provider' && subtitleSelection.url === subtitle.url;
+                  const preferred = !!preferences.preferredSubtitleLanguage
+                    && !!findPreferredSubtitle([subtitle], preferences.preferredSubtitleLanguage);
+                  return (
+                    <View key={`${subtitle.code}-${language}-${index}`} style={[styles.settingOption, { gap: 6 }]}>
+                      <Pressable onPress={() => chooseSubtitle(subtitle.url, language)} style={{ flex: 1, minHeight: 36, justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel={`Use ${language} subtitles now`} testID={`subtitle-track-${index}`}>
+                        <Text numberOfLines={1} style={styles.settingOptionLabel}>{language}</Text>
+                        {subtitle.code ? <Text style={styles.settingsHint}>{subtitle.code}</Text> : null}
+                      </Pressable>
+                      <Pressable
+                        onPress={() => setPreferredLanguage(preferred ? '' : language)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${preferred ? 'Remove' : 'Set'} ${language} as preferred subtitles for future downloads`}
+                        accessibilityState={{ selected: preferred }}
+                        testID={`prefer-subtitle-${index}`}
+                        style={styles.subtitleStyleButton}
+                      >
+                        <Ionicons name={preferred ? 'star' : 'star-outline'} size={15} color={preferred ? colors.primary : '#fff'} />
+                      </Pressable>
+                      <Pressable
+                        onPress={() => void downloadSubtitleTrack(subtitle)}
+                        disabled={!subtitleMediaKey || !!savingSubtitleUrl}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Download ${language} subtitles for offline use`}
+                        testID={`save-subtitle-${index}`}
+                        style={[styles.subtitleStyleButton, (!subtitleMediaKey || !!savingSubtitleUrl) && styles.disabledControl]}
+                      >
+                        <Ionicons name={savingSubtitleUrl === subtitle.url ? 'refresh' : 'download-outline'} size={15} color="#fff" />
+                      </Pressable>
+                    </View>
+                  );
+                })}
                 {subtitleSelection.source === 'local' ? (
                   <View style={styles.settingOption}>
                     <Text numberOfLines={1} style={styles.settingOptionLabel}>{subtitleLanguage || 'Imported subtitle file'}</Text>
                     <Ionicons name="checkmark" size={16} color={colors.primary} />
                   </View>
                 ) : null}
-                {!subtitleOptions.length && !nativeSubtitleTracks.length ? <Text style={styles.settingsHint}>No subtitle tracks were listed for this source. You can import a file or use a subtitle URL.</Text> : null}
+                {!subtitleOptions.length && !nativeSubtitleTracks.length ? (
+                  <Text style={styles.settingsHint}>
+                    {sourceQuery.isFetching
+                      ? 'Checking live subtitle tracks…'
+                      : sourceQuery.isError
+                        ? 'Live subtitle tracks could not be checked. Saved files remain available below.'
+                        : 'The provider did not list subtitle tracks for this video.'}
+                  </Text>
+                ) : null}
+
+                {savedSubtitleFiles.length ? (
+                  <>
+                    <Text style={styles.settingSection}>SAVED FOR THIS TITLE</Text>
+                    {savedSubtitleFiles.map((file) => (
+                      <View key={file.id} style={[styles.settingOption, { gap: 7 }]}>
+                        <Pressable onPress={() => void chooseSavedSubtitle(file)} style={{ flex: 1, minHeight: 36, justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel={`Use saved ${file.language} subtitles offline`} testID={`saved-subtitle-${file.id}`}>
+                          <Text numberOfLines={1} style={styles.settingOptionLabel}>{file.language} · Offline</Text>
+                          <Text style={styles.settingsHint}>{file.format.toUpperCase()} · {file.mediaTitle}</Text>
+                        </Pressable>
+                        <Pressable onPress={() => void deleteSavedSubtitle(file)} accessibilityRole="button" accessibilityLabel={`Remove saved ${file.language} subtitles`} testID={`remove-saved-subtitle-${file.id}`} style={styles.subtitleStyleButton}>
+                          <Ionicons name="trash-outline" size={14} color="#fff" />
+                        </Pressable>
+                      </View>
+                    ))}
+                  </>
+                ) : null}
 
                 <View style={styles.subtitleImportActions}>
                   <Pressable
@@ -1340,16 +1597,7 @@ export default function Player() {
             <View style={styles.quickActionRow}>
               {!isLocal && !isPartialDownload && !!url ? (
                 <Pressable
-                  onPress={() => void start(title, url, params.kind === 'series'
-                    ? {
-                        seriesKey: String(params.id || params.detailPath || title),
-                        seriesTitle: title,
-                        posterUrl: String(params.posterUrl || ''),
-                        season: Number(params.season || 1),
-                        episode: Number(params.episode || 1),
-                        episodeTitle: String(params.episodeTitle || ''),
-                      }
-                    : { posterUrl: String(params.posterUrl || '') })}
+                  onPress={() => void downloadCurrentVideo()}
                   accessibilityLabel="Download this video"
                   style={({ pressed }) => [styles.downloadButton, pressed && styles.pressed]}
                 >
@@ -1360,6 +1608,9 @@ export default function Player() {
               <View style={styles.quickActionGroup}>
                 <Pressable onPress={() => setVolume((value) => value > 0 ? 0 : 1)} accessibilityLabel={volume > 0 ? 'Mute video' : 'Unmute video'} style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}>
                   <Ionicons name={volume > 0 ? 'volume-high-outline' : 'volume-mute-outline'} size={18} color="#fff" />
+                </Pressable>
+                <Pressable onPress={() => { setSettingsOpen(true); revealControls(); }} accessibilityLabel="Open subtitles" testID="player-subtitles" style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}>
+                  <Ionicons name="text-outline" size={19} color="#fff" />
                 </Pressable>
                 <Pressable onPress={() => { setSettingsOpen((open) => !open); revealControls(); }} accessibilityLabel="Open playback settings" testID="player-settings" style={({ pressed }) => [styles.actionButton, settingsOpen && styles.actionButtonActive, pressed && styles.pressed]}>
                   <Ionicons name="flash-outline" size={18} color="#fff" />

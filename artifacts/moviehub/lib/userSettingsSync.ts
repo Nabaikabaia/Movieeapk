@@ -34,6 +34,9 @@ export function normalizeUserPreferences(
         (genre): genre is string => typeof genre === 'string' && genre.length > 0 && genre.length <= 64,
       ))].slice(0, 100)
       : [],
+    preferredSubtitleLanguage: typeof saved.preferredSubtitleLanguage === 'string'
+      ? saved.preferredSubtitleLanguage.trim().slice(0, 80)
+      : '',
     downloadCompleteNotifications: saved.downloadCompleteNotifications === true,
     parentalControlsEnabled: saved.parentalControlsEnabled !== false,
     onboardingComplete: saved.onboardingComplete === true,

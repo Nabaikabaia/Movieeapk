@@ -20,6 +20,7 @@ export type DownloadNetworkPolicy = 'any' | 'wifi' | 'cellular';
 export type UserPreferences = {
   downloadNetwork: DownloadNetworkPolicy;
   preferredGenres: string[];
+  preferredSubtitleLanguage: string;
   downloadCompleteNotifications: boolean;
   parentalControlsEnabled: boolean;
   onboardingComplete: boolean;
@@ -30,6 +31,7 @@ type PreferencesContextValue = {
   preferences: UserPreferences;
   isReady: boolean;
   setDownloadNetwork: (policy: DownloadNetworkPolicy) => void;
+  setPreferredSubtitleLanguage: (language: string) => void;
   togglePreferredGenre: (genre: string) => void;
   setDownloadCompleteNotifications: (enabled: boolean) => void;
   setParentalControlsEnabled: (enabled: boolean) => void;
@@ -46,6 +48,7 @@ const USER_SETTINGS_TABLE = 'moviehub_user_settings';
 export const DEFAULT_PREFERENCES: UserPreferences = {
   downloadNetwork: 'any',
   preferredGenres: [],
+  preferredSubtitleLanguage: '',
   downloadCompleteNotifications: false,
   parentalControlsEnabled: true,
   onboardingComplete: false,
@@ -558,6 +561,13 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     updatePreferences((current) => ({ ...current, downloadNetwork }), true);
   }, [updatePreferences]);
 
+  const setPreferredSubtitleLanguage = useCallback((preferredSubtitleLanguage: string) => {
+    updatePreferences((current) => ({
+      ...current,
+      preferredSubtitleLanguage: preferredSubtitleLanguage.trim().slice(0, 80),
+    }), false);
+  }, [updatePreferences]);
+
   const togglePreferredGenre = useCallback((genre: string) => {
     updatePreferences((current) => ({
       ...current,
@@ -659,6 +669,7 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     preferences,
     isReady,
     setDownloadNetwork,
+    setPreferredSubtitleLanguage,
     togglePreferredGenre,
     setDownloadCompleteNotifications,
     setParentalControlsEnabled,
@@ -672,6 +683,7 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     preferences,
     isReady,
     setDownloadNetwork,
+    setPreferredSubtitleLanguage,
     togglePreferredGenre,
     setDownloadCompleteNotifications,
     setParentalControlsEnabled,
