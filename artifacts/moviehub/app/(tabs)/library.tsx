@@ -10,14 +10,12 @@ import{createVideoPlayer,type VideoThumbnail}from'expo-video';
 import{Ionicons}from'@expo/vector-icons';
 import{useColors}from'@/hooks/useColors';
 import{useFavorites}from'@/lib/Favorites';
+import{DEVICE_VIDEO_CACHE_KEY,scanDeviceVideos}from'@/lib/localDeviceVideoScanner';
 import{createThumbnailExtractor}from'@/lib/localVideoPreview';
 import{getEpisodeIdentity,groupLocalVideos,type LocalVideo}from'@/lib/localVideoLibrary';
 import{Empty,Poster}from'@/lib/ui';
 
 const KEY='moviehub-local-videos-v1';
-const DEVICE_CACHE_KEY='moviehub-device-videos-v1';
-const SCAN_PAGE_SIZE=100;
-const RESOLVE_BATCH_SIZE=12;
 type DeviceListRow=
  |{key:string;type:'folder';title:string;count:number}
  |{key:string;type:'series';title:string}
@@ -63,7 +61,7 @@ export default function Library(){
  useEffect(()=>{void AsyncStorage.getItem(KEY).then(x=>{if(x)setVideos(JSON.parse(x));}).catch(()=>{});},[]);
   useEffect(()=>{
    let active=true;
-   void AsyncStorage.getItem(DEVICE_CACHE_KEY).then(raw=>{
+    void AsyncStorage.getItem(DEVICE_VIDEO_CACHE_KEY).then(raw=>{
     if(!active||!raw)return;
     const parsed:unknown=JSON.parse(raw);
     if(Array.isArray(parsed))setDeviceVideos(parsed.filter((video):video is LocalVideo=>!!video&&typeof video.id==='string'&&typeof video.name==='string'&&typeof video.uri==='string'&&video.source==='device').map(video=>({
@@ -97,16 +95,19 @@ export default function Library(){
   }catch(e:any){Alert.alert('Could not add these videos',e.message||'Choose another video file.');}
   finally{setBusy(false);}
   },[]);
-  const browseDevice=useCallback(async()=>{
+   const browseDevice=useCallback(async(force=false)=>{
   if(Platform.OS==='web'){Alert.alert('Use an Android device','Device video browsing is available in the Android app.');return;}
    const generation=++scanGeneration.current;
   setBusy(true);
    setScannedCount(0);
   try{
-    const existingPermission=await MediaLibrary.getPermissionsAsync(false,['video']);
-    const permission=existingPermission.granted?existingPermission:await MediaLibrary.requestPermissionsAsync(false,['video']);
-    if(generation!==scanGeneration.current)return;
-   if(!permission.granted){
+     const scanned=await scanDeviceVideos({
+      requestPermission:true,
+      force,
+      onProgress:count=>{if(generation===scanGeneration.current)setScannedCount(count);},
+     });
+     if(generation!==scanGeneration.current)return;
+    if(!scanned){
     Alert.alert('Video access needed','Allow Moviehub to view videos on your device. You can also choose individual files instead.',[
      {text:'Not now',style:'cancel'},
      {text:'Choose files',onPress:()=>void pick()},
@@ -114,42 +115,8 @@ export default function Library(){
     ]);
     return;
    }
-    const all:LocalVideo[]=[];
-    for(let offset=0;;offset+=SCAN_PAGE_SIZE){
-     const rows=await new MediaLibrary.Query()
-      .eq(MediaLibrary.AssetField.MEDIA_TYPE,MediaLibrary.MediaType.VIDEO)
-      .orderBy({key:MediaLibrary.AssetField.MODIFICATION_TIME,ascending:false})
-      .limit(SCAN_PAGE_SIZE)
-      .offset(offset)
-      .exeForMetadata();
-     if(generation!==scanGeneration.current)return;
-     const resolved:(LocalVideo|null)[]=[];
-     for(let batchOffset=0;batchOffset<rows.length;batchOffset+=RESOLVE_BATCH_SIZE){
-      const batch=rows.slice(batchOffset,batchOffset+RESOLVE_BATCH_SIZE);
-      resolved.push(...await Promise.all(batch.map(async(asset):Promise<LocalVideo|null>=>{
-       if(!asset.filename)return null;
-       try{
-        const mediaAsset=new MediaLibrary.Asset(asset.id);
-        const uri=await mediaAsset.getUri();
-        let albumTitles:string[]=[];
-        try{
-         const albums=await mediaAsset.getAlbums();
-         albumTitles=await Promise.all(albums.map(album=>album.getTitle().catch(()=>'')));
-        }catch{}
-        const folder=albumTitles.find(title=>title.trim())||'Other videos';
-        return{id:asset.id,name:asset.filename,uri,modifiedAt:asset.modificationTime||asset.creationTime||0,source:'device',folder};
-       }catch{return null;}
-      })));
-      if(generation!==scanGeneration.current)return;
-     }
-     if(generation!==scanGeneration.current)return;
-     all.push(...resolved.filter((video):video is LocalVideo=>!!video));
-     setScannedCount(all.length);
-     setDeviceVideos([...all]);
-     if(rows.length<SCAN_PAGE_SIZE)break;
-    }
-    if(generation!==scanGeneration.current)return;
-    await AsyncStorage.setItem(DEVICE_CACHE_KEY,JSON.stringify(all));
+     setScannedCount(scanned.length);
+     setDeviceVideos(scanned);
   }catch(error){
     if(generation!==scanGeneration.current)return;
     Alert.alert('Could not refresh device videos','Your last loaded videos are still available. Check video access and try again.');
@@ -158,7 +125,7 @@ export default function Library(){
   useFocusEffect(useCallback(()=>{
    if(Platform.OS==='web')return undefined;
    void browseDevice();
-   const subscription=MediaLibrary.addListener(()=>void browseDevice());
+   const subscription=MediaLibrary.addListener(()=>void browseDevice(true));
     return()=>{subscription.remove();scanGeneration.current++;};
   },[browseDevice]));
  const remove=async(v:LocalVideo)=>Alert.alert('Remove local video?',`${v.name} will be removed from your Moviehub library.`,[{text:'Cancel',style:'cancel'},{text:'Remove',style:'destructive',onPress:async()=>{try{await FS.deleteAsync(v.uri,{idempotent:true});}catch{}persist(videos.filter(x=>x.id!==v.id));}}]);

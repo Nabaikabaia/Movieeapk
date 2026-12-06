@@ -24,6 +24,7 @@ import { SportsMatchAlertsProvider } from '@/lib/SportsMatchAlerts';
 import { WatchHistoryProvider } from '@/lib/WatchHistory';
 import { SearchHistoryProvider } from '@/lib/SearchHistory';
 import { HiddenRecommendationsProvider } from '@/lib/HiddenRecommendations';
+import { scanDeviceVideos } from '@/lib/localDeviceVideoScanner';
 
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
@@ -96,6 +97,12 @@ export default function RootLayout() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+    void scanDeviceVideos().catch(() => undefined);
+    return undefined;
   }, []);
 
   useEffect(() => {

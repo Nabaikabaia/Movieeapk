@@ -196,11 +196,15 @@ try {
   assert.equal(webPlayerCreated, false, 'web should not create a native video player');
 
   const librarySource = readFileSync(path.join(projectDir, 'app', '(tabs)', 'library.tsx'), 'utf8');
+  const scannerSource = readFileSync(path.join(projectDir, 'lib', 'localDeviceVideoScanner.ts'), 'utf8');
+  const rootSource = readFileSync(path.join(projectDir, 'app', '_layout.tsx'), 'utf8');
+  assert.match(rootSource, /scanDeviceVideos\(\)/, 'the app should preload device videos on native startup when permission already exists');
+  assert.match(rootSource, /Platform\.OS === 'web'/, 'startup preloading should skip the browser preview');
   assert.match(librarySource, /useFocusEffect\(useCallback\(\(\)=>[\s\S]*?browseDevice\(\)/, 'opening the local library should trigger a device scan automatically');
-  assert.match(librarySource, /MediaLibrary\.addListener\(\(\)=>void browseDevice\(\)\)/, 'device media changes should refresh the library while it is open');
-  assert.match(librarySource, /\.offset\(offset\)/, 'device scanning should page through every matching video instead of stopping at a fixed cap');
-  assert.match(librarySource, /mediaAsset\.getAlbums\(\)/, 'the library should use actual device albums as folder names');
-  assert.match(librarySource, /AsyncStorage\.setItem\(DEVICE_CACHE_KEY,JSON\.stringify\(all\)\)/, 'the last device scan should be cached for the next app launch');
+  assert.match(librarySource, /MediaLibrary\.addListener\(\(\)=>void browseDevice\(true\)\)/, 'device media changes should refresh the library while it is open');
+  assert.match(scannerSource, /\.offset\(offset\)/, 'device scanning should page through every matching video instead of stopping at a fixed cap');
+  assert.match(scannerSource, /mediaAsset\.getAlbums\(\)/, 'the library should use actual device albums as folder names');
+  assert.match(scannerSource, /AsyncStorage\.setItem\(DEVICE_VIDEO_CACHE_KEY, JSON\.stringify\(all\)\)/, 'the last device scan should be cached for the next app launch');
   assert.match(librarySource, /useState<'saved'\|'device'>\('device'\)/, 'the device videos should be the initial library view');
   assert.match(librarySource, /Refresh videos/, 'viewers should still be able to refresh the device library manually');
   assert.match(librarySource, /<FlatList[\s\S]*?initialNumToRender=\{8\}[\s\S]*?windowSize=\{5\}/, 'large device libraries should render through a virtualized list');
@@ -218,7 +222,7 @@ try {
   const playerSource = readFileSync(path.join(projectDir, 'app', 'player.tsx'), 'utf8');
   assert.match(playerSource, /const isLocal = params\.local === '1'/, 'local rows should route into local-file playback');
 
-  console.log('Local video library checks passed: automatic refresh, folder grouping, full pagination, cached results, series sorting, and video preview behavior.');
+  console.log('Local video library checks passed: startup preload, automatic refresh, folder grouping, full pagination, cached results, series sorting, and video preview behavior.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
