@@ -31,7 +31,7 @@ export default function DownloadsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
-  const { items, pause, resume, retry, remove } = useDownloads();
+  const { items, pause, resume, retry, cancel, remove } = useDownloads();
   const [actionItem, setActionItem] = useState<DownloadItem | null>(null);
   const requestedTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
   const [tab, setTab] = useState<'downloading' | 'downloaded'>(requestedTab === 'downloaded' ? 'downloaded' : 'downloading');
@@ -269,6 +269,7 @@ export default function DownloadsScreen() {
       visible={!!actionItem}
       onClose={() => setActionItem(null)}
       onDelete={(item) => void remove(item.id)}
+      onCancel={(item) => void cancel(item.id)}
       onShare={(item) => void shareLocalFile(item)}
       onSave={(item) => void saveToLibrary(item)}
     />

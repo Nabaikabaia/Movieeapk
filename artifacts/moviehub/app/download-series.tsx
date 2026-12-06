@@ -23,7 +23,7 @@ export default function DownloadSeriesScreen() {
   const seriesKey = Array.isArray(params.seriesKey) ? params.seriesKey[0] : params.seriesKey;
   const seriesTitle = Array.isArray(params.seriesTitle) ? params.seriesTitle[0] : params.seriesTitle;
   const posterUrl = Array.isArray(params.posterUrl) ? params.posterUrl[0] : params.posterUrl;
-  const { items, pause, resume, retry, remove } = useDownloads();
+  const { items, pause, resume, retry, cancel, remove } = useDownloads();
   const [actionItem, setActionItem] = useState<DownloadItem | null>(null);
   const episodes = useMemo(() => sortEpisodesNumerically(items.filter((item) => {
     return episodeBelongsToSeries(item, seriesKey, seriesTitle);
@@ -199,6 +199,7 @@ export default function DownloadSeriesScreen() {
         visible={!!actionItem}
         onClose={() => setActionItem(null)}
         onDelete={(item) => void remove(item.id)}
+        onCancel={(item) => void cancel(item.id)}
         onShare={(item) => void shareEpisode(item)}
         onSave={(item) => void saveEpisodeToLibrary(item)}
       />

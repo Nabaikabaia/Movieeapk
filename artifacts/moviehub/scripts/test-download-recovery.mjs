@@ -130,9 +130,11 @@ try {
   assert.doesNotMatch(downloadsScreen, /Alert\.alert\(\s*'Delete download\?/);
   assert.doesNotMatch(seriesScreen, /Alert\.alert\(\s*'Delete download\?/);
   assert.match(sheetSource, /<Modal/);
-  assert.match(sheetSource, /testID="confirm-delete-download"/);
-  assert.match(sheetSource, /testID="cancel-delete-download"/);
+  assert.match(sheetSource, /'confirm-delete-download'/);
+  assert.match(sheetSource, /testID="keep-download"/);
   assert.match(sheetSource, /Delete this download\?/);
+  assert.match(sheetSource, /testID="action-cancel-download"/);
+  assert.match(sheetSource, /'confirm-cancel-download'/);
 
   console.log('Download recovery checks passed: offline state, auto-resume rules, app-restart checkpoints, byte-range safety, URL-free errors, and custom delete confirmation.');
 } finally {

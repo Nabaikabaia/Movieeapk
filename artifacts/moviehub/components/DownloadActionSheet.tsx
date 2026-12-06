@@ -10,6 +10,7 @@ type Props = {
   visible: boolean;
   onClose: () => void;
   onDelete: (item: DownloadItem) => void;
+  onCancel?: (item: DownloadItem) => void;
   onShare?: (item: DownloadItem) => void;
   onSave?: (item: DownloadItem) => void;
 };
@@ -66,15 +67,16 @@ export default function DownloadActionSheet({
   visible,
   onClose,
   onDelete,
+  onCancel,
   onShare,
   onSave,
 }: Props) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingAction, setConfirmingAction] = useState<'delete' | 'cancel' | null>(null);
 
   useEffect(() => {
-    setConfirmingDelete(false);
+    setConfirmingAction(null);
   }, [item?.id, visible]);
 
   if (!item) return null;
@@ -118,34 +120,42 @@ export default function DownloadActionSheet({
           <View style={{ alignItems: 'center', marginBottom: 14 }}>
             <View style={{ width: 36, height: 4, borderRadius: 3, backgroundColor: colors.mutedForeground, opacity: 0.5 }} />
           </View>
-          {confirmingDelete ? (
+          {confirmingAction ? (
             <>
               <View style={{ alignItems: 'center', paddingHorizontal: 16, paddingTop: 4, paddingBottom: 16 }}>
                 <View style={{ width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: `${colors.destructive}18` }}>
-                  <Ionicons name="trash-outline" size={23} color={colors.destructive} />
+                  <Ionicons name={confirmingAction === 'delete' ? 'trash-outline' : 'close-circle-outline'} size={23} color={colors.destructive} />
                 </View>
-                <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 17, marginTop: 13 }}>Delete this download?</Text>
+                <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 17, marginTop: 13 }}>
+                  {confirmingAction === 'delete' ? 'Delete this download?' : 'Cancel this download?'}
+                </Text>
                 <Text numberOfLines={2} style={{ color: colors.mutedForeground, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 6 }}>
-                  {item.title} and its saved file will be removed from this device.
+                  {confirmingAction === 'delete'
+                    ? `${item.title} and its saved file will be removed from this device.`
+                    : `The partial file for ${item.title} will be removed. You can restart it later.`}
                 </Text>
               </View>
               <View style={{ flexDirection: 'row', gap: 9 }}>
                 <Pressable
-                  onPress={() => setConfirmingDelete(false)}
+                  onPress={() => setConfirmingAction(null)}
                   accessibilityRole="button"
-                  testID="cancel-delete-download"
+                  testID="keep-download"
                   style={{ flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
                 >
-                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>Keep download</Text>
+                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>
+                    {confirmingAction === 'delete' ? 'Keep download' : 'Keep downloading'}
+                  </Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => perform(onDelete)}
+                  onPress={() => perform(confirmingAction === 'delete' ? onDelete : onCancel)}
                   accessibilityRole="button"
-                  accessibilityLabel={`Delete ${item.title}`}
-                  testID="confirm-delete-download"
+                  accessibilityLabel={`${confirmingAction === 'delete' ? 'Delete' : 'Cancel'} ${item.title}`}
+                  testID={confirmingAction === 'delete' ? 'confirm-delete-download' : 'confirm-cancel-download'}
                   style={{ flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 15, backgroundColor: colors.destructive }}
                 >
-                  <Text style={{ color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 13 }}>Delete</Text>
+                  <Text style={{ color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 13 }}>
+                    {confirmingAction === 'delete' ? 'Delete' : 'Cancel download'}
+                  </Text>
                 </Pressable>
               </View>
             </>
@@ -164,13 +174,23 @@ export default function DownloadActionSheet({
               {item.state === 'complete' && onSave ? (
                 <ActionRow icon="save-outline" label="Save to device library" detail="Add this video to your Android library" testID="action-save-download" onPress={() => perform(onSave)} />
               ) : null}
+              {['downloading', 'paused', 'queued'].includes(item.state) && onCancel ? (
+                <ActionRow
+                  icon="close-circle-outline"
+                  label="Cancel download"
+                  detail="Stop the transfer and remove partial data"
+                  destructive
+                  testID="action-cancel-download"
+                  onPress={() => setConfirmingAction('cancel')}
+                />
+              ) : null}
               <ActionRow
                 icon="trash-outline"
                 label="Delete download"
                 detail="Remove this file from this device"
                 destructive
                 testID="action-delete-download"
-                onPress={() => setConfirmingDelete(true)}
+                onPress={() => setConfirmingAction('delete')}
               />
               <Pressable
                 onPress={onClose}
