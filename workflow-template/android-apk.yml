@@ -36,7 +36,8 @@ jobs:
       NODE_ENV: production
       EXPO_NO_TELEMETRY: "1"
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g"
-      EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_URL: https://github.com/${{ github.repository }}/releases/latest/download/update-manifest.json
+      EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_URL: https://apk.nabeestech.com/api/update-manifest
+      EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_FALLBACK_URL: https://github.com/${{ github.repository }}/releases/latest/download/update-manifest.json
       EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_PUBLIC_KEY: ${{ vars.MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY }}
       EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.MOVIEHUB_EXPO_PROJECT_ID }}
       EXPO_UPDATES_CODE_SIGNING_CERTIFICATE: ${{ vars.MOVIEHUB_EXPO_UPDATE_CERTIFICATE }}
