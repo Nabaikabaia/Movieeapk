@@ -377,7 +377,7 @@ function getPlutoChannelList(payload: any): any[] {
 export async function getPluto() {
   for (const endpoint of PLUTO_API_BASES) {
     try {
-      const d = await safe(`${endpoint}/channels`);
+      const d = await safe(`${endpoint}/channels`, undefined, 7000);
       const channels = getPlutoChannelList(d);
       if (!channels.length) continue;
       return channels.filter((channel: any) =>
@@ -393,7 +393,7 @@ export async function getPluto() {
 export async function getPlutoCategories(): Promise<PlutoCategory[]> {
   for (const endpoint of PLUTO_API_BASES) {
     try {
-      const payload = await safe(`${endpoint}/categories`, undefined, 9000);
+      const payload = await safe(`${endpoint}/categories`, undefined, 6500);
       const categories = Array.isArray(payload.categories) ? payload.categories : [];
       if (!categories.length) continue;
       return categories
@@ -416,7 +416,7 @@ export async function getPlutoCategory(name: string): Promise<any[]> {
   for (const endpoint of PLUTO_API_BASES) {
     try {
       const params = new URLSearchParams({ name });
-      const payload = await safe(`${endpoint}/category?${params.toString()}`, undefined, 9000);
+      const payload = await safe(`${endpoint}/category?${params.toString()}`, undefined, 6500);
       const channels = getPlutoChannelList(payload);
       receivedValidResponse = true;
       const visibleChannels = channels.filter((channel: any) =>
@@ -444,7 +444,7 @@ export async function getPlutoGuide(): Promise<Record<string, PlutoChannelGuide>
   const now = Date.now();
   for (const endpoint of PLUTO_API_BASES) {
     try {
-      const payload = await safe(`${endpoint}/guide?hours=6`, undefined, 9000);
+      const payload = await safe(`${endpoint}/guide?hours=6`, undefined, 5000);
       const channels = Array.isArray(payload.channels)
         ? payload.channels
         : Array.isArray(payload.data?.channels)
@@ -493,12 +493,34 @@ export async function getPlutoGuide(): Promise<Record<string, PlutoChannelGuide>
   return {};
 }
 export async function verifyPluto(id: string) {
-  for (const endpoint of PLUTO_API_BASES) {
+  const params = new URLSearchParams({ id });
+  const toPlaylistUrl = (value: unknown): string | undefined => {
+    if (typeof value !== 'string' || !value.trim()) return undefined;
     try {
-      const d = await safe(`${endpoint}/verify?id=${encodeURIComponent(id)}`);
-      if (d.ok && typeof d.m3u8 === 'string' && /^https?:\/\//i.test(d.m3u8)) return d.m3u8 as string;
+      const playlist = new URL(value);
+      if (playlist.protocol !== 'https:' || !playlist.pathname.toLowerCase().endsWith('.m3u8')) return undefined;
+      return playlist.href;
     } catch {
-      // Try the next configured Pluto server without exposing provider details in the app.
+      return undefined;
+    }
+  };
+
+  for (const endpoint of PLUTO_API_BASES) {
+    // Match the reference app's normal verified-stream route first, then try
+    // its direct-stream route for channels served outside the verifier.
+    try {
+      const verified = await safe(`${endpoint}/verify?${params.toString()}`, undefined, 8000);
+      const playlist = verified.ok ? toPlaylistUrl(verified.m3u8) : undefined;
+      if (playlist) return playlist;
+    } catch {
+      // Some direct-stream channels are not present in the verifier.
+    }
+    try {
+      const direct = await safe(`${endpoint}/stream?${params.toString()}`, undefined, 8000);
+      const playlist = toPlaylistUrl(direct.m3u8);
+      if (playlist) return playlist;
+    } catch {
+      // Try the fallback server without exposing provider details in the app.
     }
   }
   throw new Error('This live channel is temporarily offline. Check your connection or try another channel.');

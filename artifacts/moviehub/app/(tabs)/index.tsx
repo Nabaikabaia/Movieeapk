@@ -928,7 +928,14 @@ export default function Home() {
         if (!items.length) return null;
         return (
           <View key={category.slug} onLayout={(event) => { categoryOffsets.current[index] = event.nativeEvent.layout.y; }}>
-            <Rail title={category.title} items={items.slice(0, 10)} onMovie={openMovie} />
+            <Rail
+              title={category.title}
+              items={items.slice(0, 10)}
+              onMovie={openMovie}
+              action={() => openCategory(category.slug)}
+              actionAccessibilityLabel={`View more ${category.title} movies`}
+              actionTestID={`home-category-view-more-${category.slug}`}
+            />
           </View>
         );
       })}

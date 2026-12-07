@@ -10,11 +10,18 @@ import ts from 'typescript';
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempDir = mkdtempSync(path.join(os.tmpdir(), 'moviehub-pluto-tests-'));
 const providerConfig = readFileSync(path.join(projectDir, 'lib', 'config.ts'), 'utf8');
+const plutoScreen = readFileSync(path.join(projectDir, 'app', '(tabs)', 'pluto.tsx'), 'utf8');
 assert.match(
   providerConfig,
-  /PLUTO_API_BASES\s*=\s*\[\s*'https:\/\/movieapi\.freesrv\.com\/pluto',\s*'https:\/\/movieapi1\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi2\.nabeestech\.com\/pluto'/,
-  'the verified Nabees Stream Pluto API should be primary, with both mirrors retained as fallbacks',
+  /PLUTO_API_BASES\s*=\s*\[\s*'https:\/\/movieapi1\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi2\.nabeestech\.com\/pluto',?\s*\]/,
+  'Moviehub Pluto servers should be tried in the requested primary/fallback order',
 );
+assert.match(plutoScreen, /const CHANNELS_PER_BATCH\s*=\s*10/);
+assert.match(plutoScreen, /data=\{visibleBatch\}/);
+assert.match(plutoScreen, /onEndReached=\{\(\)\s*=>\s*\{\s*setVisibleCount/);
+assert.match(plutoScreen, /visible\.length > current[\s\S]*Math\.min\(current \+ CHANNELS_PER_BATCH/);
+assert.match(plutoScreen, /onEndReachedThreshold=\{0\.45\}/);
+assert.match(plutoScreen, /visible\.slice\(0,\s*visibleCount\)/);
 const require = createRequire(import.meta.url);
 const Module = require('node:module');
 const config = {
@@ -141,7 +148,7 @@ try {
       'an unavailable optional guide should return no guide entries rather than throw');
 
     globalThis.fetch = async (url) => {
-      assert.match(String(url), /verify\?id=channel%20one$/);
+      assert.match(String(url), /verify\?id=channel(?:%20|\+)one$/);
       return response({ ok: true, m3u8: 'https://stream.example.test/live.m3u8' });
     };
     assert.equal(await verifyPluto('channel one'), 'https://stream.example.test/live.m3u8');
@@ -149,14 +156,28 @@ try {
     const verifyFallbackCalls = [];
     globalThis.fetch = async (url) => {
       verifyFallbackCalls.push(String(url));
-      return String(url).includes('pluto-primary.example.test')
-        ? response({}, 502)
-        : response({ ok: true, m3u8: 'https://stream.example.test/fallback.m3u8' });
+      const requestUrl = String(url);
+      if (requestUrl.includes('pluto-primary.example.test')) return response({}, 502);
+      if (requestUrl.includes('/verify?')) return response({ ok: true, m3u8: 'https://stream.example.test/fallback.m3u8' });
+      return response({}, 404);
     };
     assert.equal(await verifyPluto('provider-id'), 'https://stream.example.test/fallback.m3u8',
       'a live channel should retry verification against the fallback server');
     assert.match(verifyFallbackCalls[0], /pluto-primary\.example\.test\/verify\?id=provider-id$/);
-    assert.match(verifyFallbackCalls[1], /pluto-fallback\.example\.test\/verify\?id=provider-id$/);
+    assert.match(verifyFallbackCalls[1], /pluto-primary\.example\.test\/stream\?id=provider-id$/);
+    assert.match(verifyFallbackCalls[2], /pluto-fallback\.example\.test\/verify\?id=provider-id$/);
+
+    const directStreamCalls = [];
+    globalThis.fetch = async (url) => {
+      directStreamCalls.push(String(url));
+      return String(url).includes('/verify?')
+        ? response({ ok: false, m3u8: '' })
+        : response({ m3u8: 'https://stream.example.test/direct.m3u8' });
+    };
+    assert.equal(await verifyPluto('direct-id'), 'https://stream.example.test/direct.m3u8',
+      'a channel with a direct HLS source should play when the verifier has no stream');
+    assert.match(directStreamCalls[0], /\/verify\?id=direct-id$/);
+    assert.match(directStreamCalls[1], /\/stream\?id=direct-id$/);
 
     globalThis.fetch = async () => response({ ok: false, m3u8: '' });
     await assert.rejects(verifyPluto('offline'), /temporarily offline/i);
@@ -245,6 +266,7 @@ try {
 
   const plutoScreen = readFileSync(path.join(projectDir, 'app/(tabs)/pluto.tsx'), 'utf8');
   const player = readFileSync(path.join(projectDir, 'app/player.tsx'), 'utf8');
+  const tabsLayout = readFileSync(path.join(projectDir, 'app/(tabs)/_layout.tsx'), 'utf8');
   assert.match(plutoScreen, /getPlutoCategories/);
   assert.match(plutoScreen, /getPlutoCategory/);
   assert.match(plutoScreen, /pluto-category-/);
@@ -268,8 +290,19 @@ try {
     'playback should require a target supplied by the channel service');
   assert.doesNotMatch(plutoScreen, /categoriesQuery\.data \|\| \[\]\)\.filter\(\(category\) => category\.channelCount > 0\)/,
     'API-provided categories should remain visible when the provider reports zero counts');
-  assert.match(plutoScreen, /queryKey: \['pluto', 'guide'\], queryFn: getPlutoGuide/,
+  assert.match(plutoScreen, /queryKey: \['pluto', 'guide'\],[\s\S]*?queryFn: getPlutoGuide/,
     'guide loading should be independent from channel loading');
+  assert.match(plutoScreen, /<FlatList/,
+    'large Pluto feeds should use a virtualized channel list');
+  assert.match(plutoScreen, /initialNumToRender=\{8\}[\s\S]*maxToRenderPerBatch=\{CHANNELS_PER_BATCH\}/,
+    'channel rendering should stay bounded while scrolling');
+  assert.match(plutoScreen, /queryFn: getPluto,[\s\S]*retry: false/,
+    'a slow Pluto request should not trigger multiple full fallback cycles');
+  assert.match(plutoScreen, /refetchOnMount: 'always'/,
+    'reopening Pluto should refresh the live channel list');
+  const floatingTabItems = tabsLayout.match(/const tabItems = \[([\s\S]*?)\] as const;/)?.[1] || '';
+  assert.doesNotMatch(floatingTabItems, /route:\s*'search'/,
+    'Search should not appear as a button in the floating bottom bar');
   assert.match(plutoScreen, /Now · /,
     'channel cards should display the currently airing programme when available');
   assert.match(plutoScreen, /Up next · /,

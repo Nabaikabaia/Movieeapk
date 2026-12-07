@@ -20,6 +20,7 @@
     "test:subtitles": "node scripts/test-subtitles.mjs",
     "test:daily-recommendations": "node scripts/test-daily-recommendations.mjs",
     "test:pluto": "node scripts/test-pluto-flow.mjs",
+    "test:home-categories": "node scripts/test-home-category-navigation.mjs",
     "test:sports-playback": "node scripts/test-sports-playback.mjs",
     "test:first-run": "node scripts/test-first-run-flow.mjs",
     "test:retired-live-tv": "node scripts/test-retired-live-tv-navigation.mjs",
