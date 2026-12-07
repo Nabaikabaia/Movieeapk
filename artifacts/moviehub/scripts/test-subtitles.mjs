@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import Module from 'node:module';
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,23 +10,34 @@ import ts from 'typescript';
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tempDir = mkdtempSync(path.join(os.tmpdir(), 'moviehub-subtitle-tests-'));
 
-function loadTypeScriptModule(filename) {
+function loadTypeScriptModule(filename, mocks = {}) {
   const source = readFileSync(path.join(projectDir, 'lib', filename), 'utf8');
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
-  const outputPath = path.join(tempDir, filename.replace(/\.ts$/, '.cjs'));
+  const outputPath = path.join(tempDir, filename.replace(/\.ts$/, '.js'));
   writeFileSync(outputPath, compiled);
-  return createRequire(outputPath)(outputPath);
+  const originalLoad = Module._load;
+  Module._load = function loadWithMocks(request, parent, isMain) {
+    if (Object.hasOwn(mocks, request)) return mocks[request];
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    return createRequire(outputPath)(outputPath);
+  } finally {
+    Module._load = originalLoad;
+  }
 }
 
 try {
   const {
     adjustSubtitleFontSize,
     adjustSubtitleOffset,
+    clampSubtitleOffset,
     detectSubtitleFormat,
     findPreferredSubtitle,
     getSubtitleMediaKey,
+    getSubtitleTimingTrackKey,
     getActiveCaption,
     parseCaptions,
     selectLocalSubtitles,
@@ -124,6 +136,52 @@ try {
   assert.equal(adjustSubtitleOffset(10, 1), 10, 'subtitle timing must stay within the positive bound');
   assert.equal(adjustSubtitleOffset(-10, -1), -10, 'subtitle timing must stay within the negative bound');
   assert.equal(adjustSubtitleOffset(Number.NaN, 1), 0.5, 'invalid timing values should recover from zero');
+  assert.equal(clampSubtitleOffset(15), 10, 'loaded timing corrections should stay within the positive bound');
+  assert.equal(clampSubtitleOffset(-15), -10, 'loaded timing corrections should stay within the negative bound');
+  assert.equal(clampSubtitleOffset(Number.NaN), 0, 'invalid saved timing corrections should recover from zero');
+  assert.equal(
+    getSubtitleTimingTrackKey(selectProviderSubtitles('https://provider.example/en.vtt', 'English')),
+    getSubtitleTimingTrackKey(selectLocalSubtitles('caption content', 'English')),
+    'a downloaded language track should keep the same timing correction when played offline',
+  );
+  assert.notEqual(
+    getSubtitleTimingTrackKey(selectProviderSubtitles('https://provider.example/fr.vtt', 'French')),
+    getSubtitleTimingTrackKey(selectProviderSubtitles('https://provider.example/en.vtt', 'English')),
+    'different subtitle languages should keep separate timing corrections',
+  );
+  const timingStorage = new Map();
+  const asyncStorageMock = {
+    getItem: async (key) => timingStorage.get(key) ?? null,
+    setItem: async (key, value) => { timingStorage.set(key, value); },
+    removeItem: async (key) => { timingStorage.delete(key); },
+  };
+  const subtitleTimingStore = loadTypeScriptModule('savedSubtitles.ts', {
+    '@react-native-async-storage/async-storage': { __esModule: true, default: asyncStorageMock },
+    'expo-file-system/legacy': {},
+  });
+  await subtitleTimingStore.saveSubtitleTimingOffset('movie:one', 'language:english', 12);
+  await subtitleTimingStore.saveSubtitleTimingOffset('movie:one', 'language:french', -2.5);
+  assert.equal(
+    await subtitleTimingStore.getSubtitleTimingOffset('movie:one', 'language:english'),
+    10,
+    'the on-device store should clamp saved offsets to the supported range',
+  );
+  assert.equal(
+    await subtitleTimingStore.getSubtitleTimingOffset('movie:one', 'language:french'),
+    -2.5,
+    'the on-device store should keep independent offsets for each track',
+  );
+  await subtitleTimingStore.removeSubtitleTimingOffset('movie:one', 'language:english');
+  assert.equal(
+    await subtitleTimingStore.getSubtitleTimingOffset('movie:one', 'language:english'),
+    0,
+    'reset should remove the saved correction',
+  );
+  assert.equal(
+    await subtitleTimingStore.getSubtitleTimingOffset('movie:one', 'language:french'),
+    -2.5,
+    'resetting one track should preserve the other track correction',
+  );
   assert.deepEqual(SUBTITLE_COLORS.map(({ value }) => value), ['#ffffff', '#ffe66d', '#8be9fd']);
   assert.deepEqual(SUBTITLE_POSITIONS, ['bottom', 'middle', 'top']);
   assert.equal(getSubtitleMediaKey('movie-42', 'movie', 0, 0), 'movie:movie-42');
@@ -158,7 +216,9 @@ try {
   assert.match(playerSource, /testID="subtitle-timing-earlier"/);
   assert.match(playerSource, /testID="subtitle-timing-later"/);
   assert.match(playerSource, /testID="subtitle-timing-reset"/);
-  assert.match(playerSource, /subtitleOffsetSeconds,\s*\)/, 'caption timing should be updated during rendering without replacing the video');
+  assert.match(playerSource, /getSubtitleTimingOffset\(subtitleMediaKey,\s*subtitleTimingTrackKey\)/, 'the selected title and subtitle track should restore their saved correction');
+  assert.match(playerSource, /removeSubtitleTimingOffset\(subtitleMediaKey,\s*subtitleTimingTrackKey\)/, 'reset should remove the saved correction for only the selected track');
+  assert.match(playerSource, /effectiveSubtitleOffsetSeconds,\s*\)/, 'caption timing should be updated during rendering without replacing the video');
   assert.match(playerSource, /testID={`save-subtitle-\$\{index\}`}/, 'provider tracks should be downloadable from the player');
   assert.match(playerSource, /testID={`saved-subtitle-\$\{file\.id\}`}/, 'saved tracks should remain selectable offline');
   assert.match(playerSource, /setPreferredSubtitleLanguage\(language\)/, 'subtitle language preference should persist for future downloads');
@@ -172,6 +232,10 @@ try {
   assert.match(savedSubtitleSource, /MAX_SUBTITLE_BYTES\s*=\s*5\s*\*\s*1024\s*\*\s*1024/);
   assert.match(savedSubtitleSource, /parseCaptions\(content\)/, 'only valid SRT or WebVTT content should be saved');
   assert.match(savedSubtitleSource, /STORAGE_KEY/);
+  assert.match(savedSubtitleSource, /getSubtitleTimingOffset/);
+  assert.match(savedSubtitleSource, /saveSubtitleTimingOffset/);
+  assert.match(savedSubtitleSource, /removeSubtitleTimingOffset/);
+  assert.match(savedSubtitleSource, /clampSubtitleOffset/, 'saved timing values should remain bounded');
   assert.doesNotMatch(savedSubtitleSource, /sourceUrl:\s*input\.sourceUrl/, 'provider URLs should not be persisted in the saved subtitle index');
   const detailsSource = readFileSync(path.join(projectDir, 'app', 'movie.tsx'), 'utf8');
   assert.match(detailsSource, /savePreferredSubtitleForMedia/);

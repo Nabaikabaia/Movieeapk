@@ -28,6 +28,11 @@ export function adjustSubtitleOffset(current: number, change: number): number {
   return Math.max(-SUBTITLE_OFFSET_LIMIT_SECONDS, Math.min(SUBTITLE_OFFSET_LIMIT_SECONDS, next));
 }
 
+export function clampSubtitleOffset(offsetSeconds: number): number {
+  if (!Number.isFinite(offsetSeconds)) return 0;
+  return Math.max(-SUBTITLE_OFFSET_LIMIT_SECONDS, Math.min(SUBTITLE_OFFSET_LIMIT_SECONDS, offsetSeconds));
+}
+
 export function selectSubtitlesOff(): SubtitleSelection {
   return { source: 'off' };
 }
@@ -74,6 +79,33 @@ function normalizeSubtitleLanguage(value: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .toLocaleLowerCase();
+}
+
+function hashSubtitleIdentity(value: string): string {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function getSubtitleTimingTrackKey(selection: SubtitleSelection): string {
+  if (selection.source === 'off') return '';
+  const language = normalizeSubtitleLanguage(selection.language);
+  if (language && !['online subtitles', 'subtitle', 'subtitles', 'unknown'].includes(language)) {
+    return `language:${encodeURIComponent(language)}`;
+  }
+  if (selection.source === 'provider' || selection.source === 'url') {
+    return `file:${hashSubtitleIdentity(selection.url)}`;
+  }
+  if (selection.source === 'local') {
+    return `file:${hashSubtitleIdentity(selection.text)}`;
+  }
+  if (selection.source === 'native') {
+    return `track:${hashSubtitleIdentity(selection.trackId)}`;
+  }
+  return '';
 }
 
 export function findPreferredSubtitle<T extends { language?: string; code?: string }>(

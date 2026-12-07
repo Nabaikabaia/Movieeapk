@@ -1,9 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FS from 'expo-file-system/legacy';
-import { detectSubtitleFormat, parseCaptions, type SubtitleFileFormat } from './subtitles';
+import {
+  clampSubtitleOffset,
+  detectSubtitleFormat,
+  parseCaptions,
+  type SubtitleFileFormat,
+} from './subtitles';
 
 const STORAGE_KEY = 'moviehub-saved-subtitles-v1';
+const TIMING_STORAGE_KEY = 'moviehub-subtitle-timing-v1';
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
+
+type SubtitleTimingEntry = { mediaKey: string; trackKey: string; offsetSeconds: number };
+let subtitleTimingWriteQueue: Promise<void> = Promise.resolve();
 
 export type SavedSubtitleFile = {
   id: string;
@@ -15,6 +24,69 @@ export type SavedSubtitleFile = {
   localUri: string;
   createdAt: number;
 };
+
+function parseSubtitleTimingEntries(value: string | null): SubtitleTimingEntry[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((entry): entry is SubtitleTimingEntry => (
+      entry
+      && typeof entry.mediaKey === 'string'
+      && typeof entry.trackKey === 'string'
+      && typeof entry.offsetSeconds === 'number'
+      && Number.isFinite(entry.offsetSeconds)
+    )).map((entry) => ({
+      ...entry,
+      offsetSeconds: clampSubtitleOffset(entry.offsetSeconds),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function getSubtitleTimingOffset(mediaKey: string, trackKey: string): Promise<number> {
+  if (!mediaKey || !trackKey) return 0;
+  await subtitleTimingWriteQueue;
+  const entries = parseSubtitleTimingEntries(await AsyncStorage.getItem(TIMING_STORAGE_KEY));
+  return entries.find((entry) => entry.mediaKey === mediaKey && entry.trackKey === trackKey)?.offsetSeconds || 0;
+}
+
+function updateSubtitleTimingEntries(
+  update: (entries: SubtitleTimingEntry[]) => SubtitleTimingEntry[],
+): Promise<void> {
+  const operation = subtitleTimingWriteQueue.then(async () => {
+    const entries = parseSubtitleTimingEntries(await AsyncStorage.getItem(TIMING_STORAGE_KEY));
+    const next = update(entries);
+    if (next.length) {
+      await AsyncStorage.setItem(TIMING_STORAGE_KEY, JSON.stringify(next));
+    } else {
+      await AsyncStorage.removeItem(TIMING_STORAGE_KEY);
+    }
+  });
+  subtitleTimingWriteQueue = operation.catch(() => undefined);
+  return operation;
+}
+
+export function saveSubtitleTimingOffset(
+  mediaKey: string,
+  trackKey: string,
+  offsetSeconds: number,
+): Promise<void> {
+  if (!mediaKey || !trackKey) return Promise.resolve();
+  const offset = clampSubtitleOffset(offsetSeconds);
+  return updateSubtitleTimingEntries((entries) => [
+    ...entries.filter((entry) => !(entry.mediaKey === mediaKey && entry.trackKey === trackKey)),
+    { mediaKey, trackKey, offsetSeconds: offset },
+  ]);
+}
+
+export function removeSubtitleTimingOffset(mediaKey: string, trackKey: string): Promise<void> {
+  if (!mediaKey || !trackKey) return Promise.resolve();
+  return updateSubtitleTimingEntries((entries) => (
+    entries.filter((entry) => !(entry.mediaKey === mediaKey && entry.trackKey === trackKey))
+  ));
+}
 
 type DownloadSubtitleInput = {
   mediaKey: string;

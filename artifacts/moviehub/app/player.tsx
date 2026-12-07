@@ -36,6 +36,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   adjustSubtitleOffset,
   adjustSubtitleFontSize,
+  getSubtitleTimingTrackKey,
   findPreferredSubtitle,
   getSubtitleMediaKey,
   getActiveCaption,
@@ -53,8 +54,11 @@ import {
 } from '@/lib/subtitles';
 import {
   getSavedSubtitleFiles,
+  getSubtitleTimingOffset,
   readSavedSubtitleText,
+  removeSubtitleTimingOffset,
   removeSavedSubtitleFile,
+  saveSubtitleTimingOffset,
   saveProviderSubtitle,
   type SavedSubtitleFile,
 } from '@/lib/savedSubtitles';
@@ -154,7 +158,7 @@ export default function Player() {
   const isPartialDownload = params.partial === '1';
   const activeDownload = downloadItems.find((item) => item.id === String(params.downloadId || ''));
   const subtitleMediaKey = getSubtitleMediaKey(
-    String(params.id || activeDownload?.sourceSubjectId || activeDownload?.seriesKey || activeDownload?.baseTitle || ''),
+    String(params.id || activeDownload?.sourceSubjectId || activeDownload?.seriesKey || activeDownload?.baseTitle || title),
     mediaKind,
     Number(params.season || activeDownload?.season || 1),
     Number(params.episode || activeDownload?.episode || 1),
@@ -196,6 +200,7 @@ export default function Player() {
   });
   const [nativeSubtitleTracks, setNativeSubtitleTracks] = useState<any[]>([]);
   const [subtitleLoadError, setSubtitleLoadError] = useState('');
+  const [subtitleTimingError, setSubtitleTimingError] = useState('');
   const [savedSubtitleFiles, setSavedSubtitleFiles] = useState<SavedSubtitleFile[]>([]);
   const autoSubtitleAppliedKeyRef = useRef('');
   const [savingSubtitleUrl, setSavingSubtitleUrl] = useState('');
@@ -204,6 +209,7 @@ export default function Player() {
   const [subtitleUrlError, setSubtitleUrlError] = useState('');
   const [subtitleFontSize, setSubtitleFontSize] = useState(17);
   const [subtitleOffsetSeconds, setSubtitleOffsetSeconds] = useState(0);
+  const [loadedSubtitleTimingKey, setLoadedSubtitleTimingKey] = useState('');
   const [subtitleColor, setSubtitleColor] = useState('#ffffff');
   const [subtitlePosition, setSubtitlePosition] = useState<SubtitlePosition>('bottom');
   const [orientationSupported, setOrientationSupported] = useState(false);
@@ -225,6 +231,13 @@ export default function Player() {
     ? subtitleSelection.language
     : subtitleSelection.source === 'off' ? '' : subtitleSelection.language;
   const activeNativeSubtitleId = subtitleSelection.source === 'native' ? subtitleSelection.trackId : 'off';
+  const subtitleTimingTrackKey = getSubtitleTimingTrackKey(subtitleSelection);
+  const subtitleTimingStorageKey = subtitleMediaKey && subtitleTimingTrackKey
+    ? `${subtitleMediaKey}\u0000${subtitleTimingTrackKey}`
+    : '';
+  const effectiveSubtitleOffsetSeconds = loadedSubtitleTimingKey === subtitleTimingStorageKey
+    ? subtitleOffsetSeconds
+    : 0;
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const surfaceTapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seekFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -606,6 +619,28 @@ export default function Player() {
   }, [subtitleSelection]);
 
   useEffect(() => {
+    let active = true;
+    setSubtitleOffsetSeconds(0);
+    setLoadedSubtitleTimingKey('');
+    setSubtitleTimingError('');
+    if (!subtitleMediaKey || !subtitleTimingTrackKey || !subtitleTimingStorageKey) {
+      return () => { active = false; };
+    }
+    void getSubtitleTimingOffset(subtitleMediaKey, subtitleTimingTrackKey)
+      .then((offset) => {
+        if (!active) return;
+        setSubtitleOffsetSeconds(offset);
+        setLoadedSubtitleTimingKey(subtitleTimingStorageKey);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadedSubtitleTimingKey(subtitleTimingStorageKey);
+        setSubtitleTimingError('Saved caption timing could not be loaded from this device.');
+      });
+    return () => { active = false; };
+  }, [subtitleMediaKey, subtitleTimingTrackKey, subtitleTimingStorageKey]);
+
+  useEffect(() => {
     if (!requestedAudio || requestedAudio === 'auto' || !audioTracks.length) return;
     const selected = audioTracks.find((track) =>
       [track.id, track.code, track.language, track.label, track.name].some((value) => String(value || '') === requestedAudio),
@@ -681,11 +716,12 @@ export default function Player() {
     captions,
     currentTime,
     captionSelection,
-    subtitleOffsetSeconds,
+    effectiveSubtitleOffsetSeconds,
   );
-  const canAdjustSubtitleOffset = subtitleSelection.source === 'local'
+  const subtitleTimingLoaded = !!subtitleTimingStorageKey && loadedSubtitleTimingKey === subtitleTimingStorageKey;
+  const canAdjustSubtitleOffset = subtitleTimingLoaded && (subtitleSelection.source === 'local'
     || subtitleSelection.source === 'provider'
-    || subtitleSelection.source === 'url';
+    || subtitleSelection.source === 'url');
   const showSubtitleLoading = subtitleSelection.source === 'local' || subtitleSelection.source === 'url' || subtitleSelection.source === 'provider'
     ? subtitleLoading
     : false;
@@ -763,6 +799,23 @@ export default function Player() {
     setSubtitleLoadError('');
     setSettingsOpen(false);
     revealControls();
+  };
+
+  const changeSubtitleOffset = (change: number) => {
+    if (!canAdjustSubtitleOffset) return;
+    const next = adjustSubtitleOffset(effectiveSubtitleOffsetSeconds, change);
+    setSubtitleOffsetSeconds(next);
+    setSubtitleTimingError('');
+    void saveSubtitleTimingOffset(subtitleMediaKey, subtitleTimingTrackKey, next)
+      .catch(() => setSubtitleTimingError('Caption timing could not be saved on this device.'));
+  };
+
+  const resetSubtitleOffset = () => {
+    if (!canAdjustSubtitleOffset) return;
+    setSubtitleOffsetSeconds(0);
+    setSubtitleTimingError('');
+    void removeSubtitleTimingOffset(subtitleMediaKey, subtitleTimingTrackKey)
+      .catch(() => setSubtitleTimingError('Caption timing could not be reset on this device.'));
   };
 
   const downloadSubtitleTrack = async (subtitle: { language: string; code: string; url: string }) => {
@@ -1074,7 +1127,7 @@ export default function Player() {
           const preferred = findPreferredSubtitle(subtitleTracks, preferences.preferredSubtitleLanguage);
           if (preferred) {
             const mediaKey = getSubtitleMediaKey(
-              sourceSubjectId,
+              sourceSubjectId || title,
               isSeriesDownload ? 'series' : 'movie',
               season,
               episode,
@@ -1444,7 +1497,7 @@ export default function Player() {
                   <Text style={styles.settingOptionLabel}>Caption timing</Text>
                   <View style={styles.subtitleSizeControl}>
                     <Pressable
-                      onPress={() => setSubtitleOffsetSeconds((offset) => adjustSubtitleOffset(offset, -1))}
+                      onPress={() => changeSubtitleOffset(-1)}
                       disabled={!canAdjustSubtitleOffset}
                       accessibilityRole="button"
                       accessibilityLabel="Show captions earlier"
@@ -1454,10 +1507,10 @@ export default function Player() {
                       <Ionicons name="remove" size={16} color="#fff" />
                     </Pressable>
                     <Text style={styles.subtitleSizeValue}>
-                      {subtitleOffsetSeconds > 0 ? '+' : ''}{subtitleOffsetSeconds.toFixed(1)}s
+                      {effectiveSubtitleOffsetSeconds > 0 ? '+' : ''}{effectiveSubtitleOffsetSeconds.toFixed(1)}s
                     </Text>
                     <Pressable
-                      onPress={() => setSubtitleOffsetSeconds((offset) => adjustSubtitleOffset(offset, 1))}
+                      onPress={() => changeSubtitleOffset(1)}
                       disabled={!canAdjustSubtitleOffset}
                       accessibilityRole="button"
                       accessibilityLabel="Show captions later"
@@ -1467,12 +1520,12 @@ export default function Player() {
                       <Ionicons name="add" size={16} color="#fff" />
                     </Pressable>
                     <Pressable
-                      onPress={() => setSubtitleOffsetSeconds(0)}
-                      disabled={!canAdjustSubtitleOffset || subtitleOffsetSeconds === 0}
+                      onPress={resetSubtitleOffset}
+                      disabled={!canAdjustSubtitleOffset || effectiveSubtitleOffsetSeconds === 0}
                       accessibilityRole="button"
                       accessibilityLabel="Reset caption timing"
                       testID="subtitle-timing-reset"
-                      style={[styles.subtitleStyleButton, (!canAdjustSubtitleOffset || subtitleOffsetSeconds === 0) && styles.disabledControl]}
+                      style={[styles.subtitleStyleButton, (!canAdjustSubtitleOffset || effectiveSubtitleOffsetSeconds === 0) && styles.disabledControl]}
                     >
                       <Ionicons name="refresh" size={15} color="#fff" />
                     </Pressable>
@@ -1483,6 +1536,7 @@ export default function Player() {
                     ? 'Adjusts SRT and WebVTT captions in half-second steps without interrupting playback.'
                     : 'Timing adjustment is available for SRT and WebVTT captions.'}
                 </Text>
+                {!!subtitleTimingError ? <Text style={styles.subtitleError}>{subtitleTimingError}</Text> : null}
                 <View style={styles.subtitleStyleRow}>
                   <Text style={styles.settingOptionLabel}>Text size</Text>
                   <View style={styles.subtitleSizeControl}>
