@@ -36,7 +36,10 @@ module.exports = ({ config }) => {
       ...config.extra,
       eas: easProjectId ? { projectId: easProjectId } : undefined,
       moviehubUpdates: {
-        androidManifestUrl: process.env.EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_URL || '',
+        androidManifestUrl: process.env.EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_URL
+          || 'https://apk.nabeestech.com/api/update-manifest',
+        androidManifestFallbackUrl: process.env.EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_FALLBACK_URL
+          || 'https://github.com/Nabaikabaia/Movieeapk/releases/latest/download/update-manifest.json',
         androidManifestPublicKey: process.env.EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_PUBLIC_KEY || '',
       },
     },
