@@ -363,6 +363,7 @@ export default function MovieDetails() {
           posterUrl,
           id: String(playerSubject.subjectId),
           detailPath: String(playerSubject.detailPath || detailPath),
+          seriesKey: isSeries ? String(subject.subjectId) : '',
           season: String(sourceSeason),
           episode: String(sourceEpisode),
           kind: isSeries ? 'series' : 'movie',

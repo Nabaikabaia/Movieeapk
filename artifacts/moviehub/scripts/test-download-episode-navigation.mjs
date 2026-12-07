@@ -14,7 +14,7 @@ function loadTypeScriptModule(filename) {
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
-  const outputPath = path.join(tempDir, filename.replace(/\.ts$/, '.cjs'));
+  const outputPath = path.join(tempDir, filename.replace(/\.ts$/, '.js'));
   writeFileSync(outputPath, compiled);
   return createRequire(outputPath)(outputPath);
 }
@@ -24,6 +24,7 @@ try {
     loadTypeScriptModule('downloadEpisodes.ts');
   const { findMatchingDownloadVariant, getDownloadAudioLabel, getDownloadAudioVariantKey } =
     loadTypeScriptModule('downloadVariants.ts');
+  const { findNextDownloadedEpisode } = loadTypeScriptModule('nextDownloadedEpisode.ts');
   const { createViewDownloadsAction } = loadTypeScriptModule('downloadNavigation.ts');
 
   const episode = (id, title, metadata = {}) => ({
@@ -82,6 +83,59 @@ try {
     'explicit metadata and legacy title metadata must each group under the expected series identity',
   );
   assert.deepEqual(grouped.movies.map((item) => item.id), ['film']);
+
+  const currentEpisode = {
+    seriesKey: 'catalog-42',
+    seriesTitle: 'North Shore',
+    season: 2,
+    episode: 3,
+    audioVariantKey: 'auto',
+    resolution: '1080p',
+  };
+  const nextDownloaded = findNextDownloadedEpisode([
+    episode('later-season', 'North Shore S3 E1 · New Start', {
+      state: 'complete', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 3, episode: 1,
+    }),
+    episode('next-partial', 'North Shore S2 E4 · The Crossing', {
+      state: 'downloading', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 2, episode: 4,
+    }),
+    episode('wrong-series', 'Other Show S2 E4 · The Crossing', {
+      state: 'complete', seriesKey: 'catalog-99', seriesTitle: 'Other Show', season: 2, episode: 4,
+    }),
+    episode('next-dub', 'North Shore S2 E4 · The Crossing · French · 720p', {
+      state: 'complete', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 2, episode: 4,
+      audioVariantKey: 'dub:fr', resolution: '720',
+    }),
+    episode('next-auto-720', 'North Shore S2 E4 · The Crossing · 720p', {
+      state: 'complete', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 2, episode: 4,
+      audioVariantKey: 'auto', resolution: '720',
+    }),
+    episode('next-auto-1080', 'North Shore S2 E4 · The Crossing · 1080p', {
+      state: 'complete', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 2, episode: 4,
+      audioVariantKey: 'auto', resolution: '1080',
+    }),
+  ], currentEpisode);
+  assert.equal(nextDownloaded?.id, 'next-auto-1080',
+    'autoplay should choose the next complete episode and preserve the current audio and resolution when possible');
+  assert.equal(findNextDownloadedEpisode([
+    episode('same-season-earlier', 'North Shore S2 E2 · Earlier', {
+      state: 'complete', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 2, episode: 2,
+    }),
+  ], currentEpisode), undefined, 'autoplay must not loop back to earlier episodes');
+  assert.equal(findNextDownloadedEpisode([
+    episode('partial-only', 'North Shore S2 E4 · The Crossing', {
+      state: 'paused', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 2, episode: 4,
+    }),
+  ], currentEpisode), undefined, 'autoplay must ignore episodes that are not fully downloaded');
+  assert.equal(findNextDownloadedEpisode([
+    episode('gap-later-season', 'North Shore S3 E1 · New Start', {
+      state: 'complete', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 3, episode: 1,
+    }),
+    episode('gap-next-partial', 'North Shore S2 E4 · The Crossing', {
+      state: 'paused', seriesKey: 'catalog-42', seriesTitle: 'North Shore', season: 2, episode: 4,
+    }),
+  ], currentEpisode)?.id, 'gap-later-season',
+  'autoplay should continue to the next fully downloaded episode even when the immediate episode is missing');
 
   const sameTitleDifferentSeries = episode('explicit-2', 'Another ignored title', {
     seriesKey: 'catalog-99',
@@ -242,8 +296,14 @@ try {
   const panelSource = readFileSync(path.join(projectDir, 'components', 'PlaybackOptionsPanel.tsx'), 'utf8');
   assert.match(panelSource, /alreadyDownloadedEpisodes/, 'saved exact episode variants must be displayed and disabled');
   assert.match(panelSource, /downloadAlreadyExists/, 'a saved exact movie variant must not be offered twice');
+  assert.match(playerSource, /player\.addListener\('playToEnd'/,
+    'the player should start the next downloaded series episode when playback finishes');
+  assert.match(playerSource, /findNextDownloadedEpisode\(context\.items, context\.current\)/,
+    'player autoplay must select from completed downloads rather than requesting a new stream');
+  assert.match(movieSource, /seriesKey:\s*isSeries\s*\?\s*String\(subject\.subjectId\)/,
+    'streaming episodes must carry stable series identity for matching downloaded episodes');
 
-  console.log('Download checks passed: episode grouping, exact audio/resolution matching, duplicate prevention, and series-folder picker wiring.');
+  console.log('Download checks passed: episode grouping, exact variant matching, next-download autoplay selection, and series-folder picker wiring.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }

@@ -68,6 +68,8 @@ import { RotateToLandscapeButton, SwipeFeedbackOverlay } from '@/components/Play
 import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
 import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
 import { getDownloadAudioLabel, getDownloadAudioVariantKey, normalizeDownloadResolution } from '@/lib/downloadVariants';
+import { getEpisodeIdentity } from '@/lib/downloadEpisodes';
+import { findNextDownloadedEpisode } from '@/lib/nextDownloadedEpisode';
 import { useUserPreferences } from '@/lib/UserPreferences';
 
 const speedSteps = [1, 1.25, 1.5, 1.75, 2];
@@ -130,6 +132,7 @@ export default function Player() {
     url?: string;
     id?: string;
     detailPath?: string;
+    seriesKey?: string;
     season?: string;
     episode?: string;
     subjectType?: string;
@@ -250,6 +253,8 @@ export default function Player() {
   const triedSourcesRef = useRef(new Set<string>());
   const lastProgressSavedRef = useRef(0);
   const resumedDownloadRef = useRef('');
+  const autoplayContextRef = useRef<any>(null);
+  const autoplayCompletionRef = useRef('');
   const currentTimeRef = useRef(currentTime);
   const durationRef = useRef(duration);
   const trackWidthRef = useRef(trackWidth);
@@ -281,6 +286,19 @@ export default function Player() {
   brightnessAvailableRef.current = brightnessAvailable;
   controlsLockedRef.current = controlsLocked;
   settingsOpenRef.current = settingsOpen;
+  autoplayContextRef.current = {
+    enabled: mediaKind === 'series' && (!isPartialDownload || activeDownload?.state === 'complete'),
+    completionKey: `${String(params.downloadId || params.id || title)}|${Number(params.season || activeDownload?.season || 0)}|${Number(params.episode || activeDownload?.episode || 0)}|${url}`,
+    items: downloadItems,
+    current: {
+      seriesKey: activeDownload?.seriesKey || (params.seriesKey ? String(params.seriesKey) : undefined) || (params.id ? String(params.id) : undefined),
+      seriesTitle: activeDownload?.seriesTitle || title,
+      season: Number(params.season || activeDownload?.season || 0),
+      episode: Number(params.episode || activeDownload?.episode || 0),
+      audioVariantKey: activeDownload?.audioVariantKey,
+      resolution: activeDownload?.resolution || selectedQuality,
+    },
+  };
 
   const applyBrightness = (nextValue: number) => {
     if (!brightnessAvailableRef.current) return;
@@ -568,6 +586,55 @@ export default function Player() {
       selectedSubtitleSub.remove();
     };
   }, [player, params.downloadId, updatePlaybackProgress]);
+
+  useEffect(() => {
+    const playToEndSub = player.addListener('playToEnd', () => {
+      const context = autoplayContextRef.current;
+      if (!context?.enabled || autoplayCompletionRef.current === context.completionKey) return;
+      autoplayCompletionRef.current = context.completionKey;
+
+      const nextEpisode = findNextDownloadedEpisode(context.items, context.current);
+      const identity = nextEpisode ? getEpisodeIdentity(nextEpisode) : null;
+      const nextUrl = nextEpisode?.localUri || nextEpisode?.uri;
+      if (!nextEpisode || !identity || !nextUrl) return;
+
+      const season = identity.season || 1;
+      const episode = identity.episode || 1;
+      triedSourcesRef.current.clear();
+      setUrl(nextUrl);
+      setSelectedQuality(nextEpisode.resolution || '');
+      setActiveAudioId('auto');
+      setCurrentTime(0);
+      setBufferedTime(0);
+      setFailure('');
+      setSubtitleSelection(selectSubtitlesOff());
+      setSubtitleOffsetSeconds(0);
+      setControlsVisible(true);
+      setPlayerNotice(`Up next · S${String(season).padStart(2, '0')} E${String(episode).padStart(2, '0')}`);
+      setTimeout(() => setPlayerNotice(''), 2600);
+      router.setParams({
+        title: identity.seriesTitle,
+        episodeTitle: identity.episodeTitle || `Episode ${String(episode).padStart(2, '0')}`,
+        season: String(season),
+        episode: String(episode),
+        kind: 'series',
+        seriesKey: nextEpisode.seriesKey || identity.seriesKey,
+        id: String(nextEpisode.sourceSubjectId || nextEpisode.seriesKey || params.id || ''),
+        detailPath: String(nextEpisode.sourceDetailPath || nextEpisode.seriesDetailPath || params.detailPath || ''),
+        subjectType: '2',
+        quality: nextEpisode.resolution || '',
+        audio: 'auto',
+        subtitleUrl: '',
+        subtitleLanguage: '',
+        sources: '',
+        url: nextUrl,
+        local: '1',
+        partial: '0',
+        downloadId: nextEpisode.id,
+      });
+    });
+    return () => playToEndSub.remove();
+  }, [player, router, params.id, params.detailPath]);
 
   useEffect(() => {
     player.volume = volume;
