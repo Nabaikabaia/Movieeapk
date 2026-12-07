@@ -39,17 +39,36 @@ export default function AppUpdatesCard() {
     try {
       if (Platform.OS === 'android') {
         const updateConfig = Constants.expoConfig?.extra?.moviehubUpdates;
-        const manifestUrl = updateConfig?.androidManifestUrl;
+        const manifestUrl = typeof updateConfig?.androidManifestUrl === 'string' && updateConfig.androidManifestUrl.length > 0
+          ? updateConfig.androidManifestUrl
+          : 'https://apk.nabeestech.com/api/update-manifest';
+        const fallbackManifestUrl = typeof updateConfig?.androidManifestFallbackUrl === 'string' && updateConfig.androidManifestFallbackUrl.length > 0
+          ? updateConfig.androidManifestFallbackUrl
+          : 'https://github.com/Nabaikabaia/Movieeapk/releases/latest/download/update-manifest.json';
         const publicKey = updateConfig?.androidManifestPublicKey;
         if (typeof manifestUrl === 'string' && typeof publicKey === 'string' && publicKey.length > 0) {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 15_000);
-          try {
-            const manifest = await fetchSignedAndroidReleaseManifest(
-              manifestUrl,
-              publicKey,
-              controller.signal,
-            );
+          const manifestUrls = [...new Set([manifestUrl, fallbackManifestUrl])];
+          const failures: Error[] = [];
+          let manifest: AndroidReleasePayload | null = null;
+          for (const url of manifestUrls) {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 15_000);
+            try {
+              manifest = await fetchSignedAndroidReleaseManifest(url, publicKey, controller.signal);
+              break;
+            } catch (error) {
+              failures.push(error instanceof Error ? error : new Error('Release verification failed.'));
+            } finally {
+              clearTimeout(timeout);
+            }
+          }
+          if (!manifest) {
+            if (failures.length > 0 && failures.every((error) => error.message.includes('HTTP 404'))) {
+              updateMessage = 'No signed APK update manifest has been published yet.';
+            } else {
+              throw failures.at(-1) ?? new Error('Could not verify an APK release.');
+            }
+          } else {
             if (manifest.appId !== APP_ID) throw new Error('This update is for a different app.');
             checkedManifest = true;
             const compatibility = getAndroidReleaseCompatibility(
@@ -63,8 +82,6 @@ export default function AppUpdatesCard() {
               foundApk = true;
               setApkUpdate(manifest);
             }
-          } finally {
-            clearTimeout(timeout);
           }
         } else {
           updateMessage = 'APK update checks are not configured in this build.';
