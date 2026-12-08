@@ -69,6 +69,7 @@ export interface SportsStream {
   id: string;
   title: string;
   url: string;
+  playback: 'hls' | 'embed';
   quality: string;
   language: string;
 }
@@ -162,7 +163,11 @@ function isApiFailure(payload: SportsApiPayload): boolean {
     || (typeof status === 'string' && /(error|failed|failure|not found)/i.test(status));
 }
 
-async function fetchWithTimeout(url: string, signal?: AbortSignal): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  signal?: AbortSignal,
+  headers: HeadersInit = { Accept: 'application/json' },
+): Promise<Response> {
   const controller = new AbortController();
   const abortFromCaller = () => controller.abort();
   if (signal?.aborted) controller.abort();
@@ -172,7 +177,7 @@ async function fetchWithTimeout(url: string, signal?: AbortSignal): Promise<Resp
   try {
     return await fetch(url, {
       signal: controller.signal,
-      headers: { Accept: 'application/json' },
+      headers,
     });
   } finally {
     clearTimeout(timeout);
@@ -183,7 +188,7 @@ async function fetchWithTimeout(url: string, signal?: AbortSignal): Promise<Resp
 async function fetchSports(
   path: string,
   signal?: AbortSignal,
-  isValid: (payload: SportsApiPayload) => boolean = () => true,
+  isValid: (payload: SportsApiPayload) => boolean | Promise<boolean> = () => true,
 ): Promise<SportsApiPayload> {
   const normalizedPath = path.replace(/^\/+/, '');
 
@@ -193,7 +198,7 @@ async function fetchSports(
       const response = await fetchWithTimeout(`${base}/${normalizedPath}`, signal);
       const raw = await response.json().catch(() => null);
       const payload = parseResponse(raw);
-      if (!response.ok || !payload || isApiFailure(payload) || !isValid(payload)) continue;
+      if (!response.ok || !payload || isApiFailure(payload) || !await isValid(payload)) continue;
       return payload;
     } catch {
       if (signal?.aborted) throw new Error('Sports request cancelled.');
@@ -487,41 +492,6 @@ export async function getMatches(
     .filter((match) => match.id && (!requestedSport || match.type === requestedSport));
 }
 
-function collectSourceRecords(value: unknown): ApiObject[] {
-  if (Array.isArray(value)) {
-    return value.map((item) => typeof item === 'string' ? { url: item } : asObject(item));
-  }
-  const object = asObject(value);
-  const nested = ['streams', 'sources', 'items', 'list', 'data']
-    .flatMap((key) => Array.isArray(object[key]) ? object[key] : []);
-  return nested.map((item) => typeof item === 'string' ? { url: item } : asObject(item));
-}
-
-function mapStream(rawValue: unknown, index: number, matchId: string): SportsStream | null {
-  const raw = asObject(rawValue);
-  const urlValue = raw.streamUrl || raw.url || raw.path || raw.src;
-  if (!isHttpUrl(urlValue)) return null;
-  try {
-    const parsed = new URL(urlValue);
-    const embedded = parsed.searchParams.get('url') || parsed.searchParams.get('u');
-    if (embedded && embedded !== urlValue) return null;
-    const directMediaPath = /\.(?:m3u8|m3u|mp4|m4v|mov|mpd|ism)$/i.test(parsed.pathname);
-    const playerPage = /\.(?:html?|php)$/i.test(parsed.pathname)
-      || /\/(?:play|player|watch)(?:\/|$)/i.test(parsed.pathname)
-      || /(?:^|\.)88player\.top$/i.test(parsed.hostname);
-    if (playerPage || (!directMediaPath && !raw.streamUrl && !raw.src)) return null;
-  } catch {
-    return null;
-  }
-  return {
-    id: asText(raw.id, `${matchId}-stream-${index + 1}`),
-    title: asText(raw.title || raw.name || raw.label, `Stream ${index + 1}`),
-    url: urlValue,
-    quality: asText(raw.quality || raw.resolution, ''),
-    language: asText(raw.language || raw.lang, ''),
-  };
-}
-
 function getSport3StreamUrl(payload: SportsApiPayload): string {
   const stream = asObject(payload.stream);
   const attempt = asObject(stream.play_attempt);
@@ -535,19 +505,124 @@ function getSport3StreamUrl(payload: SportsApiPayload): string {
   }
 }
 
-function mapStreams(payload: SportsApiPayload, matchId: string): SportsStream[] {
-  const sources = [
-    ...(isHttpUrl(payload.playPath) ? [{ streamUrl: payload.playPath, title: 'Main feed' }] : []),
-    ...collectSourceRecords(payload.playSource),
-    ...collectSourceRecords(payload.streams),
-    ...collectSourceRecords(payload.sources),
-  ];
-  const unique = new Map<string, SportsStream>();
-  sources.forEach((raw, index) => {
-    const stream = mapStream(raw, index, matchId);
-    if (stream) unique.set(stream.url, stream);
-  });
-  return [...unique.values()];
+export function isSport3EmbedUrl(value: unknown): value is string {
+  if (!isHttpUrl(value)) return false;
+  try {
+    const parsed = new URL(value);
+    const allowedHosts = new Set(['matchora.pro', 'es.matchora.pro', 'matchora.st', 'matchora.to']);
+    return parsed.protocol === 'https:'
+      && allowedHosts.has(parsed.hostname.toLowerCase())
+      && /^\/embed\/(?:match|channel)\//i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function getActiveSport3Channel(payload: SportsApiPayload, preferredChannelId: string): ApiObject | null {
+  const playableChannels = asArray(payload.channels).filter((channel) =>
+    channel.playing === true
+    && channel.dead !== true
+    && isSport3EmbedUrl(channel.embed_url));
+  return playableChannels.find((channel) => asText(channel.id) === preferredChannelId)
+    || playableChannels[0]
+    || null;
+}
+
+function getSport3EmbedUrl(payload: SportsApiPayload, activeChannel: ApiObject | null): string {
+  const stream = asObject(payload.stream);
+  const event = asObject(payload.event);
+  const candidate = activeChannel?.embed_url || stream.embed_url || event.embed_url || payload.embed_url;
+  return isSport3EmbedUrl(candidate) ? candidate : '';
+}
+
+function isVideoSegment(bytes: Uint8Array, contentType: string): boolean {
+  if (!bytes.length || contentType.toLowerCase().startsWith('image/')) return false;
+  const boxType = String.fromCharCode(...bytes.slice(4, 8));
+  const isFragmentedMp4 = ['ftyp', 'styp', 'moof', 'mdat'].includes(boxType);
+  const isTransportStream = bytes[0] === 0x47;
+  return isFragmentedMp4 || isTransportStream;
+}
+
+async function hasPlayableHlsSegment(
+  playlistUrl: string,
+  signal?: AbortSignal,
+  depth = 0,
+): Promise<boolean> {
+  try {
+    const playlistResponse = await fetchWithTimeout(playlistUrl, signal, {
+      Accept: 'application/vnd.apple.mpegurl, application/x-mpegURL, */*',
+    });
+    if (!playlistResponse.ok) return false;
+    const playlist = await playlistResponse.text();
+    if (!playlist.trimStart().startsWith('#EXTM3U')) return false;
+
+    const lines = playlist.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const mediaUrls = lines.filter((line) => !line.startsWith('#'));
+    if (!mediaUrls.length) return false;
+    if (lines.some((line) => line.startsWith('#EXT-X-STREAM-INF'))) {
+      if (depth >= 2) return false;
+      for (const mediaUrl of mediaUrls.slice(0, 3)) {
+        const variantUrl = new URL(mediaUrl, playlistResponse.url || playlistUrl).toString();
+        if (await hasPlayableHlsSegment(variantUrl, signal, depth + 1)) return true;
+      }
+      return false;
+    }
+
+    const segmentUrl = new URL(mediaUrls[0], playlistResponse.url || playlistUrl).toString();
+    const segmentResponse = await fetchWithTimeout(segmentUrl, signal, {
+      Accept: 'video/*, application/octet-stream;q=0.9, */*;q=0.8',
+      Range: 'bytes=0-15',
+    });
+    if (segmentResponse.status !== 206) return false;
+    const contentRange = segmentResponse.headers.get('content-range') || '';
+    if (!/^bytes\s+0-\d+\//i.test(contentRange)) return false;
+    const contentType = segmentResponse.headers.get('content-type') || '';
+    if (contentType.toLowerCase().startsWith('image/')) return false;
+    const bytes = new Uint8Array(await segmentResponse.arrayBuffer());
+    return isVideoSegment(bytes, contentType);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return false;
+  }
+}
+
+async function resolveSport3Stream(
+  payload: SportsApiPayload,
+  matchId: string,
+  signal?: AbortSignal,
+): Promise<SportsStream | null> {
+  const stream = asObject(payload.stream);
+  const attempt = asObject(stream.play_attempt);
+  const response = asObject(attempt.response);
+  const channelId = asText(response.channel_id || attempt.channel_id);
+  const activeChannel = getActiveSport3Channel(payload, channelId);
+  const title = asText(activeChannel?.name, 'Live match feed');
+  const quality = asText(activeChannel?.quality);
+  const language = asText(activeChannel?.lang);
+  const hlsUrl = getSport3StreamUrl(payload);
+
+  if (hlsUrl && await hasPlayableHlsSegment(hlsUrl, signal)) {
+    return {
+      id: asText(activeChannel?.id, channelId || `${matchId}-live`),
+      title,
+      url: hlsUrl,
+      playback: 'hls',
+      quality,
+      language,
+    };
+  }
+
+  const embedUrl = getSport3EmbedUrl(payload, activeChannel);
+  return embedUrl
+    ? {
+      id: asText(activeChannel?.id, channelId || `${matchId}-embed`),
+      title,
+      url: embedUrl,
+      playback: 'embed',
+      quality,
+      language,
+    }
+    : null;
 }
 
 function mapHighlight(rawValue: unknown, index: number): SportsHighlight | null {
@@ -671,7 +746,7 @@ export async function getMatchDetail(
   const matchupId = asText(rawMatch.matchupId, initialMatch?.matchupId || '');
   const optionalRequest = async (
     path: string,
-    isValid: (value: SportsApiPayload) => boolean,
+    isValid: (value: SportsApiPayload) => boolean | Promise<boolean>,
   ): Promise<SportsApiPayload> => {
     try {
       return await fetchSports(path, signal, isValid);
@@ -680,27 +755,15 @@ export async function getMatchDetail(
       return {};
     }
   };
-  const streamPayload = await optionalRequest(
+  let resolvedStream: SportsStream | null = null;
+  await optionalRequest(
     `stream/${encodeURIComponent(matchId)}`,
-    (value) => !!getSport3StreamUrl(value),
+    async (value) => {
+      resolvedStream = await resolveSport3Stream(value, matchId, signal);
+      return !!resolvedStream;
+    },
   );
-  const streamData = asObject(streamPayload.stream);
-  const playbackAttempt = asObject(streamData.play_attempt);
-  const playbackResponse = asObject(playbackAttempt.response);
-  const channelId = asText(playbackResponse.channel_id || playbackAttempt.channel_id);
-  const channel = asArray(streamPayload.channels).find((item) => asText(item.id) === channelId);
-  const streamUrl = getSport3StreamUrl(streamPayload);
-  const streams = streamUrl
-    ? mapStreams({
-      streams: [{
-        id: channelId || `${matchId}-live`,
-        title: asText(channel?.name, 'Live match feed'),
-        url: streamUrl,
-        quality: channel?.quality,
-        language: channel?.lang,
-      }],
-    }, matchId)
-    : [];
+  const streams = resolvedStream ? [resolvedStream] : [];
   const events = asArray(rawMatch.events);
   const standings = asArray(rawMatch.standings);
   const odds = [...asArray(rawMatch.oddsList), ...asArray(rawMatch.marketOdds)];
