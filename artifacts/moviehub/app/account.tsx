@@ -217,7 +217,7 @@ export default function AccountScreen() {
             {!auth.isConfigured ? (
               <View style={{ padding: 14, borderRadius: 14, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
                 <Text style={{ color: colors.mutedForeground, fontSize: 12, lineHeight: 18 }}>
-                  Account sign-in is not configured. Add the Supabase project URL and publishable key through Replit Secrets.
+                  Account sign-in is not configured. Add the Supabase URL and publishable key to Replit Secrets and GitHub Actions secrets.
                 </Text>
               </View>
             ) : null}
