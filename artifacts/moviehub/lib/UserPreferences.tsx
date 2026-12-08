@@ -21,6 +21,7 @@ export type UserPreferences = {
   downloadNetwork: DownloadNetworkPolicy;
   preferredGenres: string[];
   preferredSubtitleLanguage: string;
+  autoplayNextDownloadedEpisode: boolean;
   downloadCompleteNotifications: boolean;
   dailyRecommendationNotifications: boolean;
   parentalControlsEnabled: boolean;
@@ -33,6 +34,7 @@ type PreferencesContextValue = {
   isReady: boolean;
   setDownloadNetwork: (policy: DownloadNetworkPolicy) => void;
   setPreferredSubtitleLanguage: (language: string) => void;
+  setAutoplayNextDownloadedEpisode: (enabled: boolean) => void;
   togglePreferredGenre: (genre: string) => void;
   setDownloadCompleteNotifications: (enabled: boolean) => void;
   setDailyRecommendationNotifications: (enabled: boolean) => void;
@@ -51,6 +53,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   downloadNetwork: 'any',
   preferredGenres: [],
   preferredSubtitleLanguage: '',
+  autoplayNextDownloadedEpisode: true,
   downloadCompleteNotifications: false,
   dailyRecommendationNotifications: false,
   parentalControlsEnabled: true,
@@ -571,6 +574,10 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     }), false);
   }, [updatePreferences]);
 
+  const setAutoplayNextDownloadedEpisode = useCallback((autoplayNextDownloadedEpisode: boolean) => {
+    updatePreferences((current) => ({ ...current, autoplayNextDownloadedEpisode }), false);
+  }, [updatePreferences]);
+
   const togglePreferredGenre = useCallback((genre: string) => {
     updatePreferences((current) => ({
       ...current,
@@ -677,6 +684,7 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     isReady,
     setDownloadNetwork,
     setPreferredSubtitleLanguage,
+    setAutoplayNextDownloadedEpisode,
     togglePreferredGenre,
     setDownloadCompleteNotifications,
     setDailyRecommendationNotifications,
@@ -692,6 +700,7 @@ export function UserPreferencesProvider({ children }: { children: React.ReactNod
     isReady,
     setDownloadNetwork,
     setPreferredSubtitleLanguage,
+    setAutoplayNextDownloadedEpisode,
     togglePreferredGenre,
     setDownloadCompleteNotifications,
     setDailyRecommendationNotifications,
