@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,7 +24,7 @@ try {
     loadTypeScriptModule('downloadEpisodes.ts');
   const { findMatchingDownloadVariant, getDownloadAudioLabel, getDownloadAudioVariantKey } =
     loadTypeScriptModule('downloadVariants.ts');
-  const { findNextDownloadedEpisode } = loadTypeScriptModule('nextDownloadedEpisode.ts');
+  const { findNextDownloadedEpisode, isAutoplayEpisodeLoadFailure } = loadTypeScriptModule('nextDownloadedEpisode.ts');
   const { createViewDownloadsAction } = loadTypeScriptModule('downloadNavigation.ts');
 
   const episode = (id, title, metadata = {}) => ({
@@ -136,6 +136,26 @@ try {
     }),
   ], currentEpisode)?.id, 'gap-later-season',
   'autoplay should continue to the next fully downloaded episode even when the immediate episode is missing');
+  const removedEpisodePath = path.join(tempDir, 'removed-autoplay-episode.mp4');
+  writeFileSync(removedEpisodePath, 'video fixture');
+  const removedEpisodeUri = pathToFileURL(removedEpisodePath).href;
+  rmSync(removedEpisodePath);
+  assert.equal(existsSync(removedEpisodePath), false, 'the autoplay failure fixture must be a removed local file');
+  assert.equal(
+    isAutoplayEpisodeLoadFailure(removedEpisodeUri, removedEpisodeUri, ''),
+    true,
+    'a player error for a removed autoplay target must enter the downloaded-episode recovery flow',
+  );
+  assert.equal(
+    isAutoplayEpisodeLoadFailure(removedEpisodeUri, '', removedEpisodeUri),
+    true,
+    'retrying a still-unavailable autoplay target must keep the recovery flow active',
+  );
+  assert.equal(
+    isAutoplayEpisodeLoadFailure('file:///another-episode.mp4', removedEpisodeUri, removedEpisodeUri),
+    false,
+    'an unrelated local file error must not be mislabeled as the autoplay target failure',
+  );
 
   const sameTitleDifferentSeries = episode('explicit-2', 'Another ignored title', {
     seriesKey: 'catalog-99',
@@ -298,8 +318,26 @@ try {
   assert.match(panelSource, /downloadAlreadyExists/, 'a saved exact movie variant must not be offered twice');
   assert.match(playerSource, /player\.addListener\('playToEnd'/,
     'the player should start the next downloaded series episode when playback finishes');
+  assert.match(playerSource, /autoplayAfterLoadRef\.current\s*=\s*nextUrl/,
+    'downloaded episode autoplay should wait for the replacement file to load');
+  assert.match(playerSource, /event\.status\s*===\s*'readyToPlay'[\s\S]*?player\.play\(\)/,
+    'downloaded episode autoplay should resume after the replacement file is ready');
   assert.match(playerSource, /findNextDownloadedEpisode\(context\.items, context\.current\)/,
     'player autoplay must select from completed downloads rather than requesting a new stream');
+  assert.match(playerSource, /The next downloaded episode could not be opened/,
+    'the player must explain when an autoplayed local episode cannot be opened');
+  assert.match(playerSource, /Retry downloaded episode/,
+    'the player must offer a retry for the failed downloaded episode');
+  assert.match(playerSource, /testID="player-stop-autoplay"/,
+    'the player must let viewers stop autoplay after a local episode failure');
+  assert.match(playerSource, /setAutoplayNextDownloadedEpisode\(false\)/,
+    'stopping autoplay after a local episode failure must save the preference as off');
+  assert.match(playerSource, /autoplayCompletionRef\.current === context\.completionKey/,
+    'an episode completion must be handled only once so failed transitions cannot loop');
+  assert.match(playerSource, /enabled: preferences\.autoplayNextDownloadedEpisode\s*&&/,
+    'the saved playback preference must gate downloaded episode autoplay immediately');
+  assert.match(playerSource, /findPreferredSubtitle\(files, preferences\.preferredSubtitleLanguage\)/,
+    'the next downloaded episode should automatically load its saved preferred-language subtitle');
   assert.match(movieSource, /seriesKey:\s*isSeries\s*\?\s*String\(subject\.subjectId\)/,
     'streaming episodes must carry stable series identity for matching downloaded episodes');
 

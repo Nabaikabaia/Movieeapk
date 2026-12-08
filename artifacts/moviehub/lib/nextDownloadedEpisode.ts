@@ -16,6 +16,14 @@ export type CurrentEpisodeReference = {
   resolution?: string;
 };
 
+export function isAutoplayEpisodeLoadFailure(
+  activeUrl: string,
+  pendingAutoplayUrl: string,
+  failedAutoplayUrl: string,
+): boolean {
+  return !!activeUrl && (activeUrl === pendingAutoplayUrl || activeUrl === failedAutoplayUrl);
+}
+
 export function findNextDownloadedEpisode(
   items: readonly DownloadItem[],
   current: CurrentEpisodeReference,

@@ -160,7 +160,14 @@ export default function PlutoTV() {
     if (!playback) return;
     router.push({
       pathname: '/player',
-      params: { title: channel.name || channel.title || 'Pluto TV', ...playback, kind: 'pluto', live: '1' },
+      params: {
+        title: channel.name || channel.title || 'Pluto TV',
+        ...playback,
+        channelKey: getPlutoChannelKey(channel),
+        channelName: channel.name || channel.title || '',
+        kind: 'pluto',
+        live: '1',
+      },
     });
   };
 

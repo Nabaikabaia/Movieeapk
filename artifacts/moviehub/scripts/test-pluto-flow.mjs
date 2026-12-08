@@ -270,12 +270,24 @@ try {
   assert.match(plutoScreen, /getPlutoCategories/);
   assert.match(plutoScreen, /getPlutoCategory/);
   assert.match(plutoScreen, /pluto-category-/);
-  assert.match(plutoScreen, /params: \{ title: channel\.name \|\| channel\.title \|\| 'Pluto TV', \.\.\.playback, kind: 'pluto', live: '1' \}/,
+  assert.match(plutoScreen, /params: \{[\s\S]*?title: channel\.name \|\| channel\.title \|\| 'Pluto TV',[\s\S]*?\.\.\.playback,[\s\S]*?channelKey: getPlutoChannelKey\(channel\),[\s\S]*?kind: 'pluto',[\s\S]*?live: '1'/,
     'selecting a channel should route its provider ID or direct URL to the live player');
-  assert.match(player, /verifyPluto\(String\(params\.channelId\)\)/,
+  assert.match(plutoScreen, /channelKey: getPlutoChannelKey\(channel\)/,
+    'the player should keep a stable channel key so it can refresh direct URLs');
+  assert.match(player, /if \(channelId\) return verifyPluto\(channelId\)/,
     'the live player should verify the channel before playback');
   assert.match(player, /setPlutoRetry\(\(attempt\) => attempt \+ 1\)/,
     'retrying a failed live stream should request a fresh feed');
+  assert.match(player, /queuePlutoReconnectRef\.current\(\)/,
+    'Pluto player errors and stalls should start a silent reconnect');
+  assert.match(player, /getPluto\(\)/,
+    'direct Pluto streams should refresh their channel URL from the live feed');
+  assert.match(player, /\{!!url && !isSportsEmbed && controlsVisible/,
+    'player controls should not emit empty text nodes while the stream is reconnecting');
+  assert.match(player, /!isSportsContent && !isLive/,
+    'live channels should not show movie download actions');
+  assert.match(player, /Reconnecting to Pluto TV/,
+    'the player should show a quiet reconnect state instead of an error during retries');
   assert.match(player, /This live channel could not be played/,
     'failed playback should show a readable message instead of stream details');
   assert.doesNotMatch(player, /\{streamHost\}/,

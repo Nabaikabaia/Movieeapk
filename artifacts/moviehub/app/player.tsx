@@ -29,9 +29,11 @@ import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import * as WebBrowser from 'expo-web-browser';
 import { useColors } from '@/hooks/useColors';
-import { getStreams, getSubtitles, Movie, verifyPluto } from '@/lib/providers';
+import { getPluto, getStreams, getSubtitles, Movie, verifyPluto } from '@/lib/providers';
+import { getPlutoChannelKey, getPlutoPlaybackTarget } from '@/lib/plutoChannelFavorites';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { shouldShowBufferingIndicator } from '@/lib/playerBuffering';
+import { getPlutoRetryDelay, shouldRetryPlutoPlayback } from '@/lib/plutoPlaybackRecovery';
 import { useDownloads } from '@/lib/Downloads';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -70,7 +72,7 @@ import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/
 import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
 import { getDownloadAudioLabel, getDownloadAudioVariantKey, normalizeDownloadResolution } from '@/lib/downloadVariants';
 import { getEpisodeIdentity } from '@/lib/downloadEpisodes';
-import { findNextDownloadedEpisode } from '@/lib/nextDownloadedEpisode';
+import { findNextDownloadedEpisode, isAutoplayEpisodeLoadFailure } from '@/lib/nextDownloadedEpisode';
 import { useUserPreferences } from '@/lib/UserPreferences';
 import { isSport3EmbedUrl } from '@/lib/sports';
 import { WebView } from 'react-native-webview';
@@ -212,12 +214,15 @@ export default function Player() {
     partial?: string;
     downloadId?: string;
     channelId?: string;
+    channelKey?: string;
+    channelName?: string;
     kind?: string;
     live?: string;
     sources?: string | string[];
   }>();
   const initialUrl = String(params.url || '');
   const mediaKind = String(params.kind || '').toLowerCase();
+  const isPluto = mediaKind === 'pluto';
   const isSportsEmbedRoute = mediaKind === 'sports-embed';
   const isSportsEmbed = isSportsEmbedRoute && isSport3EmbedUrl(initialUrl);
   const isLive = params.live === '1' || !!params.channelId || ['live', 'sports', 'sports-embed', 'pluto'].includes(mediaKind);
@@ -226,7 +231,7 @@ export default function Player() {
   const routeSources = parsePlayerSources(params.sources);
   const title = String(params.title || 'Now playing');
   const { items: downloadItems, start, updatePlaybackProgress } = useDownloads();
-  const { preferences, setPreferredSubtitleLanguage } = useUserPreferences();
+  const { preferences, setPreferredSubtitleLanguage, setAutoplayNextDownloadedEpisode } = useUserPreferences();
   const isLocal = params.local === '1';
   const isPartialDownload = params.partial === '1';
   const activeDownload = downloadItems.find((item) => item.id === String(params.downloadId || ''));
@@ -248,8 +253,10 @@ export default function Player() {
     : undefined;
   const [url, setUrl] = useState(isSportsEmbedRoute && !isSportsEmbed ? '' : initialUrl);
   const [failure, setFailure] = useState('');
+  const [autoplayRecoveryState, setAutoplayRecoveryState] = useState<'none' | 'available' | 'stopped'>('none');
   const [embedRetryCount, setEmbedRetryCount] = useState(0);
   const [plutoRetry, setPlutoRetry] = useState(0);
+  const [plutoReconnecting, setPlutoReconnecting] = useState(isPluto && !initialUrl);
   const [playing, setPlaying] = useState(false);
   const [playerStatus, setPlayerStatus] = useState<'idle' | 'loading' | 'readyToPlay' | 'error'>('idle');
   const [currentTime, setCurrentTime] = useState(0);
@@ -326,6 +333,8 @@ export default function Player() {
   const resumedDownloadRef = useRef('');
   const autoplayContextRef = useRef<any>(null);
   const autoplayCompletionRef = useRef('');
+  const failedAutoplayUrlRef = useRef('');
+  const autoplayStoppedRef = useRef(false);
   const currentTimeRef = useRef(currentTime);
   const durationRef = useRef(duration);
   const trackWidthRef = useRef(trackWidth);
@@ -333,6 +342,14 @@ export default function Player() {
   const isSportsLiveRef = useRef(isSportsLive);
   const scrubTimeRef = useRef(scrubTime);
   const playerRef = useRef<any>(null);
+  const plutoRetryAttemptsRef = useRef(0);
+  const plutoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const plutoVerifyInFlightRef = useRef(false);
+  const plutoLastProgressAtRef = useRef(Date.now());
+  const plutoLastPositionRef = useRef(0);
+  const plutoHealthySinceRef = useRef(0);
+  const plutoManuallyPausedRef = useRef(false);
+  const queuePlutoReconnectRef = useRef<() => void>(() => undefined);
   const autoplayAfterLoadRef = useRef('');
   const seekStartRef = useRef(0);
   const surfaceGestureStart = useRef<{ x: number; brightness: number; volume: number; type: 'brightness' | 'volume' } | null>(null);
@@ -397,6 +414,54 @@ export default function Player() {
         : { uri: sourceUrl, headers: MOVIEBOX_STREAM_HEADERS }
       : sourceUrl;
 
+  const queuePlutoReconnect = (immediate = false, resetAttempts = false) => {
+    if (!isPluto) return;
+    if (resetAttempts) {
+      plutoRetryAttemptsRef.current = 0;
+      if (plutoRetryTimerRef.current) clearTimeout(plutoRetryTimerRef.current);
+      plutoRetryTimerRef.current = undefined;
+    }
+    if (plutoRetryTimerRef.current || plutoVerifyInFlightRef.current) return;
+    const attempt = ++plutoRetryAttemptsRef.current;
+    setFailure('');
+    setPlutoReconnecting(true);
+    setUrl('');
+    plutoLastProgressAtRef.current = Date.now();
+    plutoLastPositionRef.current = 0;
+    plutoHealthySinceRef.current = 0;
+    plutoRetryTimerRef.current = setTimeout(() => {
+      plutoRetryTimerRef.current = undefined;
+      setPlutoRetry((current) => current + 1);
+    }, immediate ? 0 : getPlutoRetryDelay(attempt));
+  };
+  queuePlutoReconnectRef.current = () => queuePlutoReconnect();
+
+  const resolveLatestPlutoPlayback = async () => {
+    const channelId = String(params.channelId || '').trim();
+    if (channelId) return verifyPluto(channelId);
+
+    const stableKey = String(params.channelKey || '').trim();
+    const channelName = String(params.channelName || title).trim().toLocaleLowerCase();
+    const currentUrl = String(params.url || initialUrl).trim();
+    if (!stableKey && !channelName) {
+      if (currentUrl) return currentUrl;
+      throw new Error('Pluto channel details are unavailable.');
+    }
+
+    try {
+      const channels = await getPluto();
+      const channel = channels.find((item: any) => stableKey && getPlutoChannelKey(item) === stableKey)
+        || channels.find((item: any) => String(item.name || item.title || '').trim().toLocaleLowerCase() === channelName);
+      const playback = channel ? getPlutoPlaybackTarget(channel) : undefined;
+      if (playback?.channelId) return await verifyPluto(playback.channelId);
+      if (playback?.url) return playback.url;
+    } catch {
+      // A still-valid direct URL is a useful recovery path while the feed is unavailable.
+    }
+    if (currentUrl) return currentUrl;
+    throw new Error('Pluto channel details are unavailable.');
+  };
+
   useKeepAwake();
 
   const sourceQuery = useQuery({
@@ -429,15 +494,36 @@ export default function Player() {
   }, [url, sourceQuery.data, params.quality, selectedQuality]);
 
   useEffect(() => {
-    if (!params.channelId || params.url) return undefined;
+    if (!isPluto || (!params.channelId && plutoRetry === 0)) {
+      if (isPluto) setPlutoReconnecting(false);
+      return undefined;
+    }
     let cancelled = false;
-    void verifyPluto(String(params.channelId))
-      .then((streamUrl) => { if (!cancelled) setUrl(streamUrl); })
-      .catch((error) => {
-        if (!cancelled) setFailure(userSafeErrorMessage(error, 'Live channel unavailable. Check your connection and try again.'));
+    plutoVerifyInFlightRef.current = true;
+    setPlutoReconnecting(true);
+    void resolveLatestPlutoPlayback()
+      .then((streamUrl) => {
+        if (cancelled) return;
+        setUrl(streamUrl);
+        setFailure('');
+        setPlutoReconnecting(false);
+        plutoLastProgressAtRef.current = Date.now();
+        plutoLastPositionRef.current = 0;
+        plutoHealthySinceRef.current = 0;
+      })
+      .catch(() => {
+        if (cancelled) return;
+        plutoVerifyInFlightRef.current = false;
+        queuePlutoReconnectRef.current();
+      })
+      .finally(() => {
+        if (!cancelled) plutoVerifyInFlightRef.current = false;
       });
-    return () => { cancelled = true; };
-  }, [params.channelId, params.url, plutoRetry]);
+    return () => {
+      cancelled = true;
+      plutoVerifyInFlightRef.current = false;
+    };
+  }, [isPluto, params.channelId, params.channelKey, params.channelName, params.url, initialUrl, title, plutoRetry]);
 
   const player = useVideoPlayer(url && !isSportsEmbed ? playerSource(url) : null, (instance) => {
     instance.loop = false;
@@ -587,6 +673,15 @@ export default function Player() {
       setCurrentTime(event.currentTime);
       setBufferedTime(event.bufferedPosition);
       setDuration(player.duration);
+      if (isPluto && event.currentTime > plutoLastPositionRef.current + 0.1) {
+        plutoLastPositionRef.current = event.currentTime;
+        plutoLastProgressAtRef.current = Date.now();
+        if (!plutoHealthySinceRef.current) plutoHealthySinceRef.current = Date.now();
+        if (Date.now() - plutoHealthySinceRef.current >= 30_000) {
+          plutoRetryAttemptsRef.current = 0;
+          plutoHealthySinceRef.current = Date.now();
+        }
+      }
       if (downloadId && event.currentTime - lastProgressSavedRef.current >= 5) {
         lastProgressSavedRef.current = event.currentTime;
         updatePlaybackProgress(downloadId, event.currentTime, player.duration);
@@ -594,14 +689,34 @@ export default function Player() {
     });
     const statusSub = player.addListener('statusChange', (event) => {
       setPlayerStatus(event.status);
-      if (event.status === 'readyToPlay' && autoplayAfterLoadRef.current) {
-        if (activeUrlRef.current === autoplayAfterLoadRef.current) {
-          autoplayAfterLoadRef.current = '';
-          player.play();
-        }
+      if (event.status === 'readyToPlay' && failedAutoplayUrlRef.current === activeUrlRef.current) {
+        failedAutoplayUrlRef.current = '';
+        autoplayStoppedRef.current = false;
+        setAutoplayRecoveryState('none');
+      }
+      if (event.status === 'readyToPlay' && activeUrlRef.current === autoplayAfterLoadRef.current) {
+        autoplayAfterLoadRef.current = '';
+        player.play();
       }
       if (event.status === 'error') {
+        if (isPluto) {
+          queuePlutoReconnectRef.current();
+          return;
+        }
         const failedUrl = activeUrlRef.current;
+        if (isAutoplayEpisodeLoadFailure(
+          failedUrl,
+          autoplayAfterLoadRef.current,
+          failedAutoplayUrlRef.current,
+        )) {
+          autoplayAfterLoadRef.current = '';
+          failedAutoplayUrlRef.current = failedUrl;
+          setAutoplayRecoveryState(autoplayStoppedRef.current ? 'stopped' : 'available');
+          setFailure(autoplayStoppedRef.current
+            ? 'This downloaded episode could not be opened. Autoplay is off; retry this file or choose another download.'
+            : 'The next downloaded episode could not be opened. Its saved file may be missing or damaged.');
+          return;
+        }
         const fallback = routeSourcesRef.current.find(
           (source) => source.url !== failedUrl && !triedSourcesRef.current.has(source.url),
         );
@@ -623,7 +738,14 @@ export default function Player() {
           ));
       }
     });
-    const playSub = player.addListener('playingChange', (event) => setPlaying(event.isPlaying));
+    const playSub = player.addListener('playingChange', (event) => {
+      setPlaying(event.isPlaying);
+      if (isPluto && event.isPlaying) {
+        plutoLastProgressAtRef.current = Date.now();
+        plutoLastPositionRef.current = Number(player.currentTime) || 0;
+        if (!plutoHealthySinceRef.current) plutoHealthySinceRef.current = Date.now();
+      }
+    });
     const audioSub = player.addListener('availableAudioTracksChange', (event) => {
       setAudioTracks(event.availableAudioTracks || []);
     });
@@ -665,7 +787,23 @@ export default function Player() {
       subtitlesSub.remove();
       selectedSubtitleSub.remove();
     };
-  }, [player, params.downloadId, updatePlaybackProgress]);
+  }, [isPluto, player, params.downloadId, updatePlaybackProgress]);
+
+  useEffect(() => {
+    if (!isPluto || !url || plutoReconnecting || failure) return undefined;
+    const monitor = setInterval(() => {
+      if (plutoRetryTimerRef.current || plutoVerifyInFlightRef.current) return;
+      const now = Date.now();
+      if (!shouldRetryPlutoPlayback({
+        status: playerStatus,
+        isPlaying: player.playing,
+        userPaused: plutoManuallyPausedRef.current,
+        elapsedSinceProgressMs: now - plutoLastProgressAtRef.current,
+      })) return;
+      queuePlutoReconnectRef.current();
+    }, 3_000);
+    return () => clearInterval(monitor);
+  }, [failure, isPluto, player, playerStatus, plutoReconnecting, url]);
 
   useEffect(() => {
     const playToEndSub = player.addListener('playToEnd', () => {
@@ -681,7 +819,11 @@ export default function Player() {
       const season = identity.season || 1;
       const episode = identity.episode || 1;
       triedSourcesRef.current.clear();
+      activeUrlRef.current = nextUrl;
       autoplayAfterLoadRef.current = nextUrl;
+      failedAutoplayUrlRef.current = nextUrl;
+      autoplayStoppedRef.current = false;
+      setAutoplayRecoveryState('none');
       setUrl(nextUrl);
       setSelectedQuality(nextEpisode.resolution || '');
       setActiveAudioId('auto');
@@ -802,8 +944,14 @@ export default function Player() {
     if (!url || isSportsEmbed) return;
     setFailure('');
     setControlsVisible(true);
+    if (isPluto) {
+      plutoLastProgressAtRef.current = Date.now();
+      plutoLastPositionRef.current = Number(player.currentTime) || 0;
+      plutoHealthySinceRef.current = 0;
+      plutoManuallyPausedRef.current = false;
+    }
     player.play();
-  }, [isSportsEmbed, player, url]);
+  }, [isPluto, isSportsEmbed, player, url]);
 
   useEffect(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -817,6 +965,7 @@ export default function Player() {
     if (surfaceTapTimer.current) clearTimeout(surfaceTapTimer.current);
     if (seekFeedbackTimer.current) clearTimeout(seekFeedbackTimer.current);
     if (swipeFeedbackTimer.current) clearTimeout(swipeFeedbackTimer.current);
+    if (plutoRetryTimerRef.current) clearTimeout(plutoRetryTimerRef.current);
   }, []);
 
   const subtitleOptions = [...new Map(
@@ -890,6 +1039,15 @@ export default function Player() {
       ? 'This video needs a little more of the file before it can play. The download is still running.'
       : 'This downloaded portion may need more data to start. Continue the download, then retry from here.'
     : failure;
+
+  const stopDownloadedEpisodeAutoplay = () => {
+    autoplayStoppedRef.current = true;
+    autoplayAfterLoadRef.current = '';
+    autoplayContextRef.current = { ...autoplayContextRef.current, enabled: false };
+    setAutoplayNextDownloadedEpisode(false);
+    setAutoplayRecoveryState('stopped');
+    setFailure('This downloaded episode could not be opened. Autoplay is now off; retry this file or choose another episode from Downloads.');
+  };
 
   useEffect(() => {
     lastProgressSavedRef.current = 0;
@@ -1158,6 +1316,10 @@ export default function Player() {
   };
   const togglePlayback = () => {
     revealControls();
+    if (isPluto) {
+      plutoManuallyPausedRef.current = playing;
+      if (!playing) plutoLastProgressAtRef.current = Date.now();
+    }
     if (playing) player.pause();
     else player.play();
   };
@@ -1217,7 +1379,9 @@ export default function Player() {
   const statusText = displayedFailure || sourceQuery.error?.message || (sourceQuery.isFetching ? 'Finding the best stream…' : 'This video is unavailable.');
   const retryPlayback = () => {
     setFailure('');
-    if (params.channelId) {
+    if (isPluto) {
+      queuePlutoReconnect(true, true);
+    } else if (params.channelId) {
       setUrl('');
       setPlutoRetry((attempt) => attempt + 1);
     } else {
@@ -1364,7 +1528,7 @@ export default function Player() {
             </View>
           ) : null}
           <View style={styles.watchActionRow}>
-            {!isLocal && !isPartialDownload && !isSportsContent ? (
+            {!isLocal && !isPartialDownload && !isSportsContent && !isLive ? (
               <Pressable onPress={() => void downloadCurrentVideo()} accessibilityRole="button" accessibilityLabel="Download this video" style={({ pressed }) => [styles.watchDownloadButton, pressed && styles.pressed]}>
                 <Ionicons name="download-outline" size={18} color="#f4f1ed" />
                 <Text style={styles.watchDownloadLabel}>Download</Text>
@@ -1464,7 +1628,12 @@ export default function Player() {
 
       {!url && (
         <View style={styles.centerMessage}>
-          {sourceQuery.isFetching ? (
+          {isPluto && plutoReconnecting ? (
+            <>
+              <BufferMark />
+              <Text testID="pluto-reconnecting" style={styles.bufferText}>Reconnecting to Pluto TV…</Text>
+            </>
+          ) : sourceQuery.isFetching ? (
             <>
               <BufferMark />
               <Text style={styles.bufferText}>Finding a stream for you</Text>
@@ -1481,7 +1650,7 @@ export default function Player() {
         </View>
       )}
 
-      {url && !isSportsEmbed && controlsVisible && !controlsLocked && (
+      {!!url && !isSportsEmbed && controlsVisible && !controlsLocked && (
         <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} pointerEvents="box-none" style={!isLandscape ? [styles.chromePortrait, { height: portraitStageHeight }] : styles.chrome}>
           <LinearGradient colors={['rgba(4,5,7,.84)', 'rgba(4,5,7,.24)', 'transparent']} locations={[0, 0.72, 1]} style={!isLandscape ? [styles.topFade, { height: portraitStageHeight * 0.62 }] : styles.topFade} pointerEvents="none" />
           <LinearGradient colors={['transparent', 'rgba(4,5,7,.34)', 'rgba(4,5,7,.92)']} locations={[0, 0.2, 1]} style={!isLandscape ? [styles.bottomFade, { height: portraitStageHeight * 0.72 }] : styles.bottomFade} pointerEvents="none" />
@@ -1900,15 +2069,38 @@ export default function Player() {
                 <Text style={styles.errorTitle}>{displayedFailure}</Text>
                 <Pressable onPress={() => {
                   triedSourcesRef.current.clear();
-                  if (params.channelId) {
+                  if (autoplayRecoveryState !== 'none') {
+                    setFailure('');
+                    if (url) {
+                      player.replace(playerSource(url));
+                      player.play();
+                    }
+                  } else if (params.channelId) {
                     retryPlayback();
                   } else {
                     setFailure('');
                     if (url) player.replace(playerSource(url));
                   }
                 }} accessibilityRole="button" testID="player-retry" style={[styles.retryButton, { backgroundColor: colors.primary }]}>
-                  <Text style={styles.retryLabel}>{isPartialDownload ? 'Retry downloaded part' : 'Reload video'}</Text>
+                  <Text style={styles.retryLabel}>{autoplayRecoveryState !== 'none'
+                    ? 'Retry downloaded episode'
+                    : isPartialDownload
+                      ? 'Retry downloaded part'
+                      : isLocal
+                        ? 'Retry downloaded video'
+                        : 'Reload video'}</Text>
                 </Pressable>
+                {autoplayRecoveryState === 'available' ? (
+                  <Pressable
+                    onPress={stopDownloadedEpisodeAutoplay}
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop downloaded episode autoplay"
+                    testID="player-stop-autoplay"
+                    style={styles.stopAutoplayButton}
+                  >
+                    <Text style={styles.stopAutoplayLabel}>Stop autoplay</Text>
+                  </Pressable>
+                ) : null}
               </View>
             )}
             {nextEpisode ? (
@@ -1963,7 +2155,7 @@ export default function Player() {
               </View>
             )}
             <View style={[styles.quickActionRow, !isLandscape && styles.quickActionRowPortrait]}>
-              {isLandscape && !isLocal && !isPartialDownload && !isSportsContent && !!url ? (
+              {isLandscape && !isLocal && !isPartialDownload && !isSportsContent && !isLive && !!url ? (
                 <Pressable
                   onPress={() => void downloadCurrentVideo()}
                   accessibilityLabel="Download this video"
@@ -2229,4 +2421,6 @@ const styles = StyleSheet.create({
   errorTitle: { color: '#fff', fontFamily: 'Outfit_600SemiBold', fontSize: 16, textAlign: 'center', lineHeight: 23 },
   retryButton: { marginTop: 6, paddingHorizontal: 18, paddingVertical: 11, borderRadius: 22 },
   retryLabel: { color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 12 },
+  stopAutoplayButton: { marginTop: 2, paddingHorizontal: 18, paddingVertical: 10, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,.35)' },
+  stopAutoplayLabel: { color: 'rgba(255,255,255,.9)', fontFamily: 'Outfit_600SemiBold', fontSize: 12 },
 });
