@@ -462,34 +462,27 @@ export async function getMatches(
     live: '1',
     finished: '1',
   });
-  const optionalRequest = async (path: string) => {
-    try {
-      return await fetchSports(path, signal, (value) => Array.isArray(value.events));
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      return {} as SportsApiPayload;
-    }
-  };
-  const includeLiveMatches = selectedDate === getLocalDateKey();
-  const [payload, livePayload] = await Promise.all([
-    fetchSports(`schedule?${params.toString()}`, signal, (value) => Array.isArray(value.events)),
-    includeLiveMatches
-      ? optionalRequest('live')
-      : Promise.resolve({} as SportsApiPayload),
-  ]);
-  const uniqueMatches = new Map<string, ApiObject>();
-  const liveMatches = (livePayload.events || []).filter((raw) => {
-    const timestamp = parseMatchDate(raw.kickoff);
-    return timestamp > 0 && getLocalDateKey(new Date(timestamp)) === selectedDate;
-  });
-  [...(payload.events || []), ...liveMatches].forEach((raw) => {
-    const id = asText(raw.id);
-    if (id) uniqueMatches.set(id, raw);
-  });
+  const payload = await fetchSports(
+    `schedule?${params.toString()}`,
+    signal,
+    (value) => Array.isArray(value.events),
+  );
   const requestedSport = sport && sport !== 'all' ? normalizeSportSlug(sport) : null;
-  return [...uniqueMatches.values()]
+  return (payload.events || [])
     .map((raw) => mapSport3Event(raw))
     .filter((match) => match.id && (!requestedSport || match.type === requestedSport));
+}
+
+export async function getLiveMatches(signal?: AbortSignal): Promise<Match[]> {
+  const today = getLocalDateKey();
+  const payload = await fetchSports('live', signal, (value) => Array.isArray(value.events));
+  return (payload.events || [])
+    .filter((raw) => {
+    const timestamp = parseMatchDate(raw.kickoff);
+      return !timestamp || getLocalDateKey(new Date(timestamp)) === today;
+    })
+    .map((raw) => mapSport3Event(raw))
+    .filter((match) => match.id && getMatchState(match) === 'live');
 }
 
 function getSport3StreamUrl(payload: SportsApiPayload): string {

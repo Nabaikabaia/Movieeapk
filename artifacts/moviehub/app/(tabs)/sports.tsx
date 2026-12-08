@@ -24,6 +24,7 @@ import {
   formatLocalDate,
   getMatchState,
   getMatches,
+  getLiveMatches,
   getLocalDateKey,
   addLocalDateDays,
   getSportsHighlights,
@@ -236,6 +237,17 @@ export default function Sports() {
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
   });
+  const liveFeedEnabled = selectedDate === todayDate;
+  const liveMatchesQuery = useQuery({
+    queryKey: ['sports', 'live', todayDate],
+    queryFn: ({ signal }) => getLiveMatches(signal),
+    enabled: liveFeedEnabled,
+    staleTime: 20_000,
+    refetchInterval: liveFeedEnabled ? 30_000 : false,
+    refetchOnMount: 'always',
+    refetchOnReconnect: true,
+    refetchOnWindowFocus: true,
+  });
   const highlightsQuery = useQuery({
     queryKey: ['sports', 'highlights'],
     queryFn: ({ signal }) => getSportsHighlights(signal),
@@ -245,7 +257,18 @@ export default function Sports() {
     refetchOnWindowFocus: true,
   });
 
-  const allMatches = matchesQuery.isError ? [] : matchesQuery.data || [];
+  const allMatches = useMemo(() => {
+    const unique = new Map<string, Match>();
+    (matchesQuery.data || []).forEach((match) => unique.set(match.id, match));
+    (liveMatchesQuery.data || []).forEach((match) => unique.set(match.id, match));
+    return [...unique.values()];
+  }, [matchesQuery.data, liveMatchesQuery.data]);
+  const matchesLoading = allMatches.length === 0
+    && (matchesQuery.isLoading || (liveFeedEnabled && liveMatchesQuery.isLoading));
+  const matchesError = allMatches.length === 0
+    && matchesQuery.isError
+    && (!liveFeedEnabled || liveMatchesQuery.isError);
+  const matchesErrorMessage = matchesQuery.error || liveMatchesQuery.error;
   const leagues: SportsLeague[] = useMemo(() => {
     const unique = new Map<string, SportsLeague>();
     allMatches.forEach((match) => {
@@ -266,7 +289,8 @@ export default function Sports() {
   const highlights = highlightsQuery.data || [];
   const hasLiveMatches = matchesQuery.isSuccess
     && !matchesQuery.isError
-    && matchesQuery.fetchStatus === 'idle';
+    && matchesQuery.fetchStatus === 'idle'
+    && (!liveFeedEnabled || liveMatchesQuery.fetchStatus === 'idle');
   const matchesForSport = useMemo(
     () => allMatches.filter((match) =>
       (sportFilter === 'all' || match.type === sportFilter)
@@ -295,9 +319,13 @@ export default function Sports() {
     : null;
 
   const refresh = useCallback(() => {
-    void Promise.all([matchesQuery.refetch(), highlightsQuery.refetch()]);
-  }, [matchesQuery.refetch, highlightsQuery.refetch]);
-  const refreshing = matchesQuery.isRefetching || highlightsQuery.isRefetching;
+    void Promise.all([
+      matchesQuery.refetch(),
+      ...(liveFeedEnabled ? [liveMatchesQuery.refetch()] : []),
+      highlightsQuery.refetch(),
+    ]);
+  }, [highlightsQuery.refetch, liveFeedEnabled, liveMatchesQuery.refetch, matchesQuery.refetch]);
+  const refreshing = matchesQuery.isRefetching || liveMatchesQuery.isRefetching || highlightsQuery.isRefetching;
   const hasFocusedOnce = useRef(false);
 
   useEffect(() => {
@@ -330,8 +358,13 @@ export default function Sports() {
       params: {
         title: `${selectedMatch.home.name} vs ${selectedMatch.away.name}`,
         url: stream.url,
-        sources: JSON.stringify(sourceList.map((source) => ({ id: source.id, title: source.title, url: source.url }))),
-        kind: 'sports',
+        sources: JSON.stringify(sourceList.map((source) => ({
+          id: source.id,
+          title: source.title,
+          url: source.url,
+          playback: source.playback,
+        }))),
+        kind: stream.playback === 'embed' ? 'sports-embed' : 'sports',
         live: '1',
         sport: selectedMatch.type,
       },
@@ -471,9 +504,9 @@ export default function Sports() {
               </Pressable>
             );
           })}
-          {matchesQuery.isLoading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+          {matchesLoading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
         </ScrollView>
-        {matchesQuery.isError ? (
+        {matchesError ? (
           <Text style={[styles.inlineError, { color: colors.mutedForeground }]}>Sport categories are unavailable until fixtures load.</Text>
         ) : null}
       </View>
@@ -555,7 +588,7 @@ export default function Sports() {
   );
 
   const listEmpty = () => {
-    if (matchesQuery.isLoading) {
+    if (matchesLoading) {
       return (
         <View style={styles.emptyState}>
           <ActivityIndicator size="small" color={colors.primary} />
@@ -564,15 +597,15 @@ export default function Sports() {
         </View>
       );
     }
-    if (matchesQuery.isError) {
+    if (matchesError) {
       return (
         <View style={[styles.emptyState, { borderColor: colors.border }]}>
           <Ionicons name="cloud-offline-outline" size={24} color={colors.mutedForeground} />
           <Text style={[styles.emptyTitle, { color: colors.foreground }]}>Date unavailable</Text>
           <Text style={[styles.emptyBody, { color: colors.mutedForeground }]}>
-            {`Fixtures for ${formatLocalDate(selectedDate)} could not be loaded. ${userSafeErrorMessage(matchesQuery.error, 'Sports data is temporarily unavailable. Check your connection and retry.')}`}
+            {`Fixtures for ${formatLocalDate(selectedDate)} could not be loaded. ${userSafeErrorMessage(matchesErrorMessage, 'Sports data is temporarily unavailable. Check your connection and retry.')}`}
           </Text>
-          <Pressable onPress={() => void matchesQuery.refetch()} style={[styles.retryButton, { backgroundColor: colors.primary }]}>
+          <Pressable onPress={() => void refresh()} style={[styles.retryButton, { backgroundColor: colors.primary }]}>
             <Text style={styles.retryLabel}>Try again</Text>
           </Pressable>
         </View>

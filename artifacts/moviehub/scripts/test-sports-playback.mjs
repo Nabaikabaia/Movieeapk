@@ -15,8 +15,14 @@ assert.match(sports, /for\s*\(const base of SPORTS_API_BASES\)/,
   'sports requests should try the fallback server when the primary fails');
 assert.match(sports, /schedule\?\$\{params\.toString\(\)\}/,
   'fixtures should come from the Sport3 schedule endpoint');
-assert.match(sports, /optionalRequest\('live'\)/,
-  'the live list should be refreshed separately from the daily schedule');
+assert.match(sports, /export async function getLiveMatches[\s\S]*fetchSports\('live'/,
+  'the live feed should load independently from the slower daily schedule');
+assert.doesNotMatch(sports, /optionalRequest\('live'\)/,
+  'the schedule request should not wait on a second live-feed request');
+assert.match(sportsScreen, /queryKey:\s*\['sports', 'live', todayDate\][\s\S]*getLiveMatches\(signal\)/,
+  'the current day should request Sport3 live matches as soon as possible');
+assert.match(sportsScreen, /const allMatches = useMemo[\s\S]*liveMatchesQuery\.data/,
+  'live results should render while full-day fixtures continue loading');
 assert.match(sports, /`events\/\$\{encodeURIComponent\(matchId\)\}`/,
   'match details should use Sport3 event responses');
 assert.match(sports, /`stream\/\$\{encodeURIComponent\(matchId\)\}`/,
