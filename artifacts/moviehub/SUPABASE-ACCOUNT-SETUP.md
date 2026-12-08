@@ -1,25 +1,41 @@
 # Moviehub account settings
 
-Moviehub uses the dedicated Replit Secrets `EXPO_PUBLIC_AUTH_SUPABASE_URL` and
-`EXPO_PUBLIC_AUTH_SUPABASE_PUBLISHABLE_KEY` for account sign-in. These settings
-are separate from the Supabase projects used for public content APIs. The app
-must use a publishable (or legacy anon) key; never put a `service_role` key in
-the mobile app.
+Moviehub account sign-in is connected to the dedicated Supabase project
+**Moviesignup** (`uuhhxpkwtnanqsgujidr`, region `eu-west-1`). Its project URL is
+`https://uuhhxpkwtnanqsgujidr.supabase.co`. Keep this separate from the Supabase
+projects used for public content APIs.
+
+For Replit preview, set these Replit Secrets:
+- `EXPO_PUBLIC_AUTH_SUPABASE_URL`
+- `EXPO_PUBLIC_AUTH_SUPABASE_PUBLISHABLE_KEY`
+
+For APK builds from GitHub Actions, add these repository Actions **secrets**:
+- `MOVIEHUB_AUTH_SUPABASE_URL`
+- `MOVIEHUB_AUTH_SUPABASE_PUBLISHABLE_KEY`
+
+Use the project's publishable key (or legacy anon key), never a `service_role`
+or secret key in the mobile app or repository. The APK workflow now reads the
+two GitHub secrets at build time and stops with a clear error if either is
+missing.
 
 ## Supabase project setup
 
 1. In the Supabase dashboard, select the account project you control.
-2. Open its API settings and copy the Project URL and publishable key into the
-   two Replit Secrets named above. Do not share values in chat or commit them.
-3. Run `supabase/migrations/20261201000000_moviehub_user_settings.sql` in that
-   project's SQL editor. The migration grants access only to authenticated
-   users and applies row-level policies using the signed-in user's ID.
-4. In Supabase Auth URL configuration, add these allowed redirect URLs:
+2. Use the project URL above and copy the project's publishable key into the
+   matching Replit Secrets and GitHub Actions secrets. Do not commit either
+   value to source control.
+3. The `moviehub_user_settings` table has been created in Moviesignup with RLS
+   enabled and three owner-only policies (select, insert, update). The matching
+   migration is `supabase/migrations/20261201000000_moviehub_user_settings.sql`.
+4. In Supabase **Authentication → URL Configuration**, add these allowed
+   redirect URLs:
    - `moviehub://auth/callback`
    - `moviehub://auth/reset-password`
-5. Enable email/password sign-up and configure email confirmation and delivery
-   for the project. Confirmation and recovery links open Moviehub using its
-   existing `moviehub` URL scheme.
+5. In **Authentication → Sign In / Providers → Email**, make sure email
+   sign-up is enabled. Configure email confirmation and SMTP/email delivery
+   according to the behavior you want. With confirmation enabled, users must
+   click the email link before they can sign in. Confirmation and recovery
+   links open Moviehub through its existing `moviehub` URL scheme.
 
 ## Data that syncs
 
