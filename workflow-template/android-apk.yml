@@ -36,6 +36,8 @@ jobs:
       NODE_ENV: production
       EXPO_NO_TELEMETRY: "1"
       GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx4g"
+      EXPO_PUBLIC_AUTH_SUPABASE_URL: ${{ secrets.MOVIEHUB_AUTH_SUPABASE_URL }}
+      EXPO_PUBLIC_AUTH_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.MOVIEHUB_AUTH_SUPABASE_PUBLISHABLE_KEY }}
       EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_URL: https://apk.nabeestech.com/api/update-manifest
       EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_FALLBACK_URL: https://github.com/${{ github.repository }}/releases/latest/download/update-manifest.json
       EXPO_PUBLIC_ANDROID_UPDATE_MANIFEST_PUBLIC_KEY: ${{ vars.MOVIEHUB_UPDATE_MANIFEST_PUBLIC_KEY }}
@@ -60,6 +62,20 @@ jobs:
         with:
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify Supabase account configuration
+        env:
+          SUPABASE_URL: ${{ secrets.MOVIEHUB_AUTH_SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.MOVIEHUB_AUTH_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo "Add MOVIEHUB_AUTH_SUPABASE_URL and MOVIEHUB_AUTH_SUPABASE_PUBLISHABLE_KEY as GitHub Actions secrets before building the APK." >&2
+            exit 1
+          fi
+          case "$SUPABASE_URL" in
+            https://*.supabase.co) ;;
+            *) echo "MOVIEHUB_AUTH_SUPABASE_URL must be the HTTPS Supabase project URL." >&2; exit 1 ;;
+          esac
 
       - name: Require a signing key for tagged releases
         if: github.ref_type == 'tag'
