@@ -39,3 +39,4 @@ export const PLUTO_API_BASES = [
   'https://movieapi2.nabeestech.com/pluto',
   'https://movieapi.freesrv.com/pluto',
 ] as const;
+export const PLUTO_WEB_STREAM_PROXY_URL = 'https://stream.nabees.online/api/pluto/stream';

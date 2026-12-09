@@ -505,14 +505,17 @@ export async function verifyPluto(id: string) {
     return isTrustedPlutoMediaUrl(value) ? new URL(value).href : undefined;
   };
 
-  for (const endpoint of PLUTO_API_BASES) {
+  const verifiedResponses = await Promise.all(PLUTO_API_BASES.map(async (endpoint) => {
     try {
-      const verified = await safe(`${endpoint}/verify?${params.toString()}`, undefined, 8000);
-      const playlist = verified.ok ? toPlaylistUrl(verified.m3u8) : undefined;
-      if (playlist) return playlist;
+      return await safe(`${endpoint}/verify?${params.toString()}`, undefined, 8000);
     } catch {
-      // Try every verifier before considering an unverified direct-stream URL.
+      // A failed resolver should not prevent the other configured servers from being checked.
+      return undefined;
     }
+  }));
+  for (const verified of verifiedResponses) {
+    const playlist = verified?.ok ? toPlaylistUrl(verified.m3u8) : undefined;
+    if (playlist) return playlist;
   }
 
   for (const endpoint of PLUTO_API_BASES) {

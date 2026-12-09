@@ -43,6 +43,7 @@ import {
   findPreferredSubtitle,
   getSubtitleMediaKey,
   getActiveCaption,
+  isSubtitleSeekTimeUpdateCurrent,
   parseCaptions,
   CaptionCue,
   selectLocalSubtitles,
@@ -67,6 +68,7 @@ import {
 } from '@/lib/savedSubtitles';
 import { NabeesOrbitMark } from '@/lib/ui';
 import { MOVIEBOX_STREAM_HEADERS } from '@/lib/config';
+import { attachPlutoWebPlayback } from '@/lib/plutoWebPlayback';
 import { RotateToLandscapeButton, SwipeFeedbackOverlay } from '@/components/PlayerEnhancementOverlays';
 import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
 import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
@@ -223,6 +225,7 @@ export default function Player() {
   const initialUrl = String(params.url || '');
   const mediaKind = String(params.kind || '').toLowerCase();
   const isPluto = mediaKind === 'pluto';
+  const isPlutoHlsWeb = isPluto && Platform.OS === 'web';
   const isSportsEmbedRoute = mediaKind === 'sports-embed';
   const isSportsEmbed = isSportsEmbedRoute && isSport3EmbedUrl(initialUrl);
   const isLive = params.live === '1' || !!params.channelId || ['live', 'sports', 'sports-embed', 'pluto'].includes(mediaKind);
@@ -322,6 +325,7 @@ export default function Player() {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const surfaceTapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seekFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingSeekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const swipeFeedbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastSurfaceTap = useRef<{ at: number; zone: 'left' | 'center' | 'right' } | null>(null);
   const lastSurfaceGestureEnd = useRef(0);
@@ -336,6 +340,7 @@ export default function Player() {
   const failedAutoplayUrlRef = useRef('');
   const autoplayStoppedRef = useRef(false);
   const currentTimeRef = useRef(currentTime);
+  const pendingSeekTimeRef = useRef<number | null>(null);
   const durationRef = useRef(duration);
   const trackWidthRef = useRef(trackWidth);
   const isLiveRef = useRef(isLive);
@@ -525,12 +530,57 @@ export default function Player() {
     };
   }, [isPluto, params.channelId, params.channelKey, params.channelName, params.url, initialUrl, title, plutoRetry]);
 
-  const player = useVideoPlayer(url && !isSportsEmbed ? playerSource(url) : null, (instance) => {
+  const player = useVideoPlayer(url && !isSportsEmbed && !isPlutoHlsWeb ? playerSource(url) : null, (instance) => {
     instance.loop = false;
     instance.keepScreenOnWhilePlaying = true;
     instance.staysActiveInBackground = pipSupported;
   });
   playerRef.current = player;
+  useEffect(() => {
+    if (!isPlutoHlsWeb || !url) return undefined;
+    const video = (videoViewRef.current as any)?.nativeRef?.current as HTMLVideoElement | undefined;
+    if (!video) return undefined;
+
+    setPlayerStatus('loading');
+    const onPlaying = () => {
+      setPlayerStatus('readyToPlay');
+      setPlutoReconnecting(false);
+      setFailure('');
+    };
+    const onWaiting = () => setPlayerStatus('loading');
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('waiting', onWaiting);
+    const detach = attachPlutoWebPlayback(video, url, () => queuePlutoReconnectRef.current());
+
+    return () => {
+      video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('waiting', onWaiting);
+      detach();
+    };
+  }, [isPlutoHlsWeb, url]);
+  const seekToTime = (targetTime: number) => {
+    const activePlayer = playerRef.current;
+    if (!activePlayer || !Number.isFinite(targetTime)) return;
+
+    const maxTime = Number.isFinite(durationRef.current) && durationRef.current > 0
+      ? durationRef.current
+      : targetTime;
+    const boundedTime = Math.max(0, Math.min(maxTime, targetTime));
+    pendingSeekTimeRef.current = boundedTime;
+    currentTimeRef.current = boundedTime;
+    setCurrentTime(boundedTime);
+    activePlayer.currentTime = boundedTime;
+
+    if (pendingSeekTimer.current) clearTimeout(pendingSeekTimer.current);
+    pendingSeekTimer.current = setTimeout(() => {
+      pendingSeekTimeRef.current = null;
+      pendingSeekTimer.current = undefined;
+      const actualTime = Number(activePlayer.currentTime);
+      if (!Number.isFinite(actualTime)) return;
+      currentTimeRef.current = actualTime;
+      setCurrentTime(actualTime);
+    }, 1800);
+  };
   const seekPanResponder = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponder: (_event, gesture) =>
@@ -555,8 +605,7 @@ export default function Player() {
     },
     onPanResponderRelease: () => {
       if (durationRef.current > 0 && Number.isFinite(scrubTimeRef.current)) {
-        playerRef.current.currentTime = scrubTimeRef.current;
-        setCurrentTime(scrubTimeRef.current);
+        seekToTime(scrubTimeRef.current);
       }
       setIsScrubbing(false);
     },
@@ -670,7 +719,15 @@ export default function Player() {
   useEffect(() => {
     const downloadId = String(params.downloadId || '');
     const timeSub = player.addListener('timeUpdate', (event) => {
-      setCurrentTime(event.currentTime);
+      const pendingSeekTime = pendingSeekTimeRef.current;
+      const isCurrentSeekUpdate = isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, event.currentTime);
+      if (isCurrentSeekUpdate) {
+        pendingSeekTimeRef.current = null;
+        if (pendingSeekTimer.current) clearTimeout(pendingSeekTimer.current);
+        pendingSeekTimer.current = undefined;
+        currentTimeRef.current = event.currentTime;
+        setCurrentTime(event.currentTime);
+      }
       setBufferedTime(event.bufferedPosition);
       setDuration(player.duration);
       if (isPluto && event.currentTime > plutoLastPositionRef.current + 0.1) {
@@ -781,6 +838,9 @@ export default function Player() {
     setDuration(player.duration);
     return () => {
       timeSub.remove();
+      if (pendingSeekTimer.current) clearTimeout(pendingSeekTimer.current);
+      pendingSeekTimer.current = undefined;
+      pendingSeekTimeRef.current = null;
       statusSub.remove();
       playSub.remove();
       audioSub.remove();
@@ -1351,7 +1411,7 @@ export default function Player() {
         togglePlayback();
       } else if (!isLive) {
         const direction = zone === 'left' ? -1 : 1;
-        player.seekBy(direction * 10);
+        seekToTime(currentTimeRef.current + direction * 10);
         setSeekFeedback(direction < 0 ? 'back' : 'forward');
         if (seekFeedbackTimer.current) clearTimeout(seekFeedbackTimer.current);
         seekFeedbackTimer.current = setTimeout(() => setSeekFeedback(null), 700);
@@ -1372,7 +1432,7 @@ export default function Player() {
   };
   const seekTo = (x: number) => {
     if (duration > 0 && Number.isFinite(duration) && !isLive) {
-      player.currentTime = Math.max(0, Math.min(duration, (x / trackWidth) * duration));
+      seekToTime(Math.max(0, Math.min(duration, (x / trackWidth) * duration)));
       revealControls();
     }
   };
@@ -2051,14 +2111,14 @@ export default function Player() {
             ) : null}
             {!displayedFailure ? (
               <>
-                <Pressable onPress={() => { player.seekBy(-10); revealControls(); }} accessibilityLabel="Back ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
+                <Pressable onPress={() => { seekToTime(currentTimeRef.current - 10); revealControls(); }} accessibilityLabel="Back ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
                   <Ionicons name="play-back" color="#fff" size={22} />
                   <Text style={styles.skipText}>10</Text>
                 </Pressable>
                 <Pressable onPress={togglePlayback} accessibilityLabel={playing ? 'Pause video' : 'Play video'} testID="player-play-pause" style={({ pressed }) => [styles.playButton, !isLandscape && styles.playButtonPortrait, { backgroundColor: colors.primary, borderColor: 'rgba(255,255,255,.32)' }, pressed && styles.pressed]}>
                   <Ionicons name={playing ? 'pause' : 'play'} color="#fff" size={26} />
                 </Pressable>
-                <Pressable onPress={() => { player.seekBy(10); revealControls(); }} accessibilityLabel="Forward ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
+                <Pressable onPress={() => { seekToTime(currentTimeRef.current + 10); revealControls(); }} accessibilityLabel="Forward ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
                   <Ionicons name="play-forward" color="#fff" size={22} />
                   <Text style={styles.skipText}>10</Text>
                 </Pressable>

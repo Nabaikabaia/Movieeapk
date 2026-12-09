@@ -11,11 +11,19 @@ const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const tempDir = mkdtempSync(path.join(os.tmpdir(), 'moviehub-pluto-tests-'));
 const providerConfig = readFileSync(path.join(projectDir, 'lib', 'config.ts'), 'utf8');
 const plutoScreen = readFileSync(path.join(projectDir, 'app', '(tabs)', 'pluto.tsx'), 'utf8');
+const player = readFileSync(path.join(projectDir, 'app', 'player.tsx'), 'utf8');
+const webPlayback = readFileSync(path.join(projectDir, 'lib', 'plutoWebPlayback.web.ts'), 'utf8');
 assert.match(
   providerConfig,
   /PLUTO_API_BASES\s*=\s*\[\s*'https:\/\/movieapi1\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi2\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi\.freesrv\.com\/pluto',?\s*\]/,
   'Moviehub should prefer the requested Pluto servers before the reference resolver fallback',
 );
+assert.match(providerConfig, /PLUTO_WEB_STREAM_PROXY_URL/);
+assert.match(player, /attachPlutoWebPlayback/);
+assert.match(webPlayback, /manifestLoadingMaxRetry:\s*6/);
+assert.match(webPlayback, /fragLoadingMaxRetry:\s*8/);
+assert.match(webPlayback, /startLoad\(\)/);
+assert.match(webPlayback, /recoverMediaError\(\)/);
 assert.match(plutoScreen, /const CHANNELS_PER_BATCH\s*=\s*10/);
 assert.match(plutoScreen, /data=\{visibleBatch\}/);
 assert.match(plutoScreen, /onEndReached=\{\(\)\s*=>\s*\{\s*setVisibleCount/);
@@ -201,6 +209,7 @@ try {
       'a live channel should retry verification against the fallback server');
     assert.match(verifyFallbackCalls[0], /pluto-primary\.example\.test\/verify\?id=provider-id$/);
     assert.match(verifyFallbackCalls[1], /pluto-fallback\.example\.test\/verify\?id=provider-id$/);
+    assert.match(verifyFallbackCalls[2], /pluto-reference\.example\.test\/verify\?id=provider-id$/);
 
     const directStreamCalls = [];
     globalThis.fetch = async (url) => {
