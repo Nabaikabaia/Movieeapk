@@ -32,8 +32,10 @@ export const SPORTS_API_BASES = [
   'https://movieapi1.nabeestech.com/sport3',
   'https://movieapi2.nabeestech.com/sport3',
 ] as const;
-// Keep the user's Moviehub Pluto servers in order to avoid a slower legacy host.
+// Prefer the user's Pluto servers. The final entry matches the verified resolver
+// used by nabees-stream when those catalogs contain no playable channel ids.
 export const PLUTO_API_BASES = [
   'https://movieapi1.nabeestech.com/pluto',
   'https://movieapi2.nabeestech.com/pluto',
+  'https://movieapi.freesrv.com/pluto',
 ] as const;

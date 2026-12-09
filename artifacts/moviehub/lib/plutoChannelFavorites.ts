@@ -1,4 +1,5 @@
 export const PLUTO_CHANNEL_FAVORITES_KEY = 'moviehub-pluto-channel-favorites-v1';
+const PLUTO_MEDIA_HOSTS = ['pluto.tv', 'plutotv.net'];
 
 export type PlutoFavoriteStorage = {
   getItem: (key: string) => Promise<string | null>;
@@ -34,13 +35,28 @@ export function getPlutoPlaybackId(channel: any): string {
   return '';
 }
 
+export function isTrustedPlutoMediaUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:'
+      && !url.username
+      && !url.password
+      && url.pathname.toLowerCase().endsWith('.m3u8')
+      && PLUTO_MEDIA_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
 export function getPlutoPlaybackUrl(channel: any): string {
   for (const value of [channel?.streamUrl, channel?.stream_url, channel?.playUrl, channel?.play_url]) {
     if (typeof value !== 'string') continue;
     try {
       const url = new URL(value);
-      if (url.protocol !== 'https:' && url.protocol !== 'http:') continue;
       if (url.username || url.password || url.searchParams.has('id')) continue;
+      if (!isTrustedPlutoMediaUrl(value)) continue;
       return url.toString();
     } catch {
       // Ignore malformed provider links rather than constructing a URL.

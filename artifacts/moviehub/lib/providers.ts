@@ -5,6 +5,7 @@ import {
   SUPABASE_PUBLISHABLE_KEY,
   SUPABASE_URL,
 } from './config';
+import { getPlutoPlaybackTarget, isTrustedPlutoMediaUrl } from './plutoChannelFavorites';
 import { userSafeErrorMessage } from './userErrors';
 
 export const NABEES_API = 'https://spcytnumhpqpiwfwhycx.supabase.co/functions/v1/rapid-function';
@@ -375,18 +376,22 @@ function getPlutoChannelList(payload: any): any[] {
 }
 
 export async function getPluto() {
+  let firstNonEmpty: any[] | undefined;
   for (const endpoint of PLUTO_API_BASES) {
     try {
       const d = await safe(`${endpoint}/channels`, undefined, 7000);
       const channels = getPlutoChannelList(d);
       if (!channels.length) continue;
-      return channels.filter((channel: any) =>
+      const visibleChannels = channels.filter((channel: any) =>
         !!channel && typeof channel === 'object' && isVisiblePlutoChannel(channel),
       );
+      if (visibleChannels.length && !firstNonEmpty) firstNonEmpty = visibleChannels;
+      if (visibleChannels.some((channel: any) => !!getPlutoPlaybackTarget(channel))) return visibleChannels;
     } catch {
       // Try the next configured Pluto server without exposing provider details in the app.
     }
   }
+  if (firstNonEmpty) return firstNonEmpty;
   throw new Error('Pluto TV channels could not be loaded. Check your connection and try again.');
 }
 
@@ -413,6 +418,7 @@ export async function getPlutoCategories(): Promise<PlutoCategory[]> {
 
 export async function getPlutoCategory(name: string): Promise<any[]> {
   let receivedValidResponse = false;
+  let firstResponse: any[] | undefined;
   for (const endpoint of PLUTO_API_BASES) {
     try {
       const params = new URLSearchParams({ name });
@@ -422,12 +428,13 @@ export async function getPlutoCategory(name: string): Promise<any[]> {
       const visibleChannels = channels.filter((channel: any) =>
         !!channel && typeof channel === 'object' && isVisiblePlutoChannel(channel),
       );
-      if (visibleChannels.length) return visibleChannels;
+      if (visibleChannels.length && !firstResponse) firstResponse = visibleChannels;
+      if (visibleChannels.some((channel: any) => !!getPlutoPlaybackTarget(channel))) return visibleChannels;
     } catch {
       // Try the fallback server without exposing provider details in the app.
     }
   }
-  if (receivedValidResponse) return [];
+  if (receivedValidResponse) return firstResponse || [];
   throw new Error('Pluto TV categories are temporarily unavailable. Try again.');
 }
 export type PlutoGuideProgram = {
@@ -495,33 +502,44 @@ export async function getPlutoGuide(): Promise<Record<string, PlutoChannelGuide>
 export async function verifyPluto(id: string) {
   const params = new URLSearchParams({ id });
   const toPlaylistUrl = (value: unknown): string | undefined => {
-    if (typeof value !== 'string' || !value.trim()) return undefined;
-    try {
-      const playlist = new URL(value);
-      if (playlist.protocol !== 'https:' || !playlist.pathname.toLowerCase().endsWith('.m3u8')) return undefined;
-      return playlist.href;
-    } catch {
-      return undefined;
-    }
+    return isTrustedPlutoMediaUrl(value) ? new URL(value).href : undefined;
   };
 
   for (const endpoint of PLUTO_API_BASES) {
-    // Match the reference app's normal verified-stream route first, then try
-    // its direct-stream route for channels served outside the verifier.
     try {
       const verified = await safe(`${endpoint}/verify?${params.toString()}`, undefined, 8000);
       const playlist = verified.ok ? toPlaylistUrl(verified.m3u8) : undefined;
       if (playlist) return playlist;
     } catch {
-      // Some direct-stream channels are not present in the verifier.
+      // Try every verifier before considering an unverified direct-stream URL.
     }
+  }
+
+  for (const endpoint of PLUTO_API_BASES) {
     try {
       const direct = await safe(`${endpoint}/stream?${params.toString()}`, undefined, 8000);
       const playlist = toPlaylistUrl(direct.m3u8);
-      if (playlist) return playlist;
+      if (playlist && await isPlutoManifestAvailable(playlist)) return playlist;
     } catch {
-      // Try the fallback server without exposing provider details in the app.
+      // A direct URL is only usable after its HLS manifest responds successfully.
     }
   }
   throw new Error('This live channel is temporarily offline. Check your connection or try another channel.');
+}
+
+async function isPlutoManifestAvailable(url: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/vnd.apple.mpegurl, application/x-mpegURL, */*' },
+      signal: controller.signal,
+    });
+    if (!response.ok) return false;
+    return (await response.text()).trimStart().startsWith('#EXTM3U');
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }

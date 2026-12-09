@@ -13,8 +13,8 @@ const providerConfig = readFileSync(path.join(projectDir, 'lib', 'config.ts'), '
 const plutoScreen = readFileSync(path.join(projectDir, 'app', '(tabs)', 'pluto.tsx'), 'utf8');
 assert.match(
   providerConfig,
-  /PLUTO_API_BASES\s*=\s*\[\s*'https:\/\/movieapi1\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi2\.nabeestech\.com\/pluto',?\s*\]/,
-  'Moviehub Pluto servers should be tried in the requested primary/fallback order',
+  /PLUTO_API_BASES\s*=\s*\[\s*'https:\/\/movieapi1\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi2\.nabeestech\.com\/pluto',\s*'https:\/\/movieapi\.freesrv\.com\/pluto',?\s*\]/,
+  'Moviehub should prefer the requested Pluto servers before the reference resolver fallback',
 );
 assert.match(plutoScreen, /const CHANNELS_PER_BATCH\s*=\s*10/);
 assert.match(plutoScreen, /data=\{visibleBatch\}/);
@@ -27,7 +27,11 @@ const Module = require('node:module');
 const config = {
   MOVIEBOX_STREAM_SOURCE_ENDPOINTS: [],
   MOVIEBOX_SUBTITLES_API: '',
-  PLUTO_API_BASES: ['https://pluto-primary.example.test', 'https://pluto-fallback.example.test'],
+  PLUTO_API_BASES: [
+    'https://pluto-primary.example.test',
+    'https://pluto-fallback.example.test',
+    'https://pluto-reference.example.test',
+  ],
   SUPABASE_PUBLISHABLE_KEY: '',
   SUPABASE_URL: '',
 };
@@ -42,6 +46,13 @@ loaded.paths = Module._nodeModulePaths(projectDir);
 const originalRequire = loaded.require.bind(loaded);
 loaded.require = (request) => {
   if (request === './config') return config;
+  if (request === './plutoChannelFavorites') {
+    return {
+      getPlutoPlaybackTarget: (channel) => channel?.id ? { channelId: String(channel.id) } : undefined,
+      isTrustedPlutoMediaUrl: (value) => typeof value === 'string'
+        && /^https:\/\/(?:[^/]+\.)?(?:pluto\.tv|plutotv\.net)\/.+\.m3u8(?:\?.*)?$/i.test(value),
+    };
+  }
   if (request === './userErrors') {
     return { userSafeErrorMessage: (error, fallback) => error?.message || fallback };
   }
@@ -64,6 +75,7 @@ const {
   getPlutoPlaybackId,
   getPlutoPlaybackTarget,
   getPlutoPlaybackUrl,
+  isTrustedPlutoMediaUrl,
   loadPlutoFavoriteIds,
   parsePlutoFavoriteIds,
   PLUTO_CHANNEL_FAVORITES_KEY,
@@ -75,6 +87,11 @@ const response = (payload, status = 200) => ({
   ok: status >= 200 && status < 300,
   status,
   json: async () => payload,
+});
+const mediaResponse = (text, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => text,
 });
 
 try {
@@ -106,6 +123,25 @@ try {
       'the second Pluto server should supply channels when the primary is unavailable');
     assert.match(fallbackCalls[0], /pluto-primary\.example\.test\/channels$/);
     assert.match(fallbackCalls[1], /pluto-fallback\.example\.test\/channels$/);
+
+    const playableFallbackCalls = [];
+    globalThis.fetch = async (url) => {
+      const requestUrl = String(url);
+      playableFallbackCalls.push(requestUrl);
+      if (requestUrl.includes('/channels')) {
+        return requestUrl.includes('pluto-reference.example.test')
+          ? response({ channels: [{ id: 'reference-live', name: 'Verified channel', category: 'News' }] })
+          : response({ channels: [{ name: 'Stale channel', slug: 'stale-channel', category: 'News' }] });
+      }
+      return response({}, 404);
+    };
+    assert.deepEqual((await getPluto()).map(({ id }) => id), ['reference-live'],
+      'non-playable catalogs should be skipped in favor of the reference resolver');
+    assert.deepEqual(playableFallbackCalls.map((url) => new URL(url).hostname), [
+      'pluto-primary.example.test',
+      'pluto-fallback.example.test',
+      'pluto-reference.example.test',
+    ]);
 
     const now = Date.now();
     globalThis.fetch = async (url) => {
@@ -149,35 +185,44 @@ try {
 
     globalThis.fetch = async (url) => {
       assert.match(String(url), /verify\?id=channel(?:%20|\+)one$/);
-      return response({ ok: true, m3u8: 'https://stream.example.test/live.m3u8' });
+      return response({ ok: true, m3u8: 'https://cdn.pluto.tv/live/live.m3u8' });
     };
-    assert.equal(await verifyPluto('channel one'), 'https://stream.example.test/live.m3u8');
+    assert.equal(await verifyPluto('channel one'), 'https://cdn.pluto.tv/live/live.m3u8');
 
     const verifyFallbackCalls = [];
     globalThis.fetch = async (url) => {
       verifyFallbackCalls.push(String(url));
       const requestUrl = String(url);
       if (requestUrl.includes('pluto-primary.example.test')) return response({}, 502);
-      if (requestUrl.includes('/verify?')) return response({ ok: true, m3u8: 'https://stream.example.test/fallback.m3u8' });
+      if (requestUrl.includes('/verify?')) return response({ ok: true, m3u8: 'https://cdn.pluto.tv/live/fallback.m3u8' });
       return response({}, 404);
     };
-    assert.equal(await verifyPluto('provider-id'), 'https://stream.example.test/fallback.m3u8',
+    assert.equal(await verifyPluto('provider-id'), 'https://cdn.pluto.tv/live/fallback.m3u8',
       'a live channel should retry verification against the fallback server');
     assert.match(verifyFallbackCalls[0], /pluto-primary\.example\.test\/verify\?id=provider-id$/);
-    assert.match(verifyFallbackCalls[1], /pluto-primary\.example\.test\/stream\?id=provider-id$/);
-    assert.match(verifyFallbackCalls[2], /pluto-fallback\.example\.test\/verify\?id=provider-id$/);
+    assert.match(verifyFallbackCalls[1], /pluto-fallback\.example\.test\/verify\?id=provider-id$/);
 
     const directStreamCalls = [];
     globalThis.fetch = async (url) => {
-      directStreamCalls.push(String(url));
-      return String(url).includes('/verify?')
+      const requestUrl = String(url);
+      directStreamCalls.push(requestUrl);
+      if (requestUrl.endsWith('/direct.m3u8')) return mediaResponse('#EXTM3U\n#EXT-X-VERSION:3\n');
+      return requestUrl.includes('/verify?')
         ? response({ ok: false, m3u8: '' })
-        : response({ m3u8: 'https://stream.example.test/direct.m3u8' });
+        : response({ m3u8: 'https://cdn.pluto.tv/live/direct.m3u8' });
     };
-    assert.equal(await verifyPluto('direct-id'), 'https://stream.example.test/direct.m3u8',
+    assert.equal(await verifyPluto('direct-id'), 'https://cdn.pluto.tv/live/direct.m3u8',
       'a channel with a direct HLS source should play when the verifier has no stream');
     assert.match(directStreamCalls[0], /\/verify\?id=direct-id$/);
-    assert.match(directStreamCalls[1], /\/stream\?id=direct-id$/);
+    assert.match(directStreamCalls[3], /\/stream\?id=direct-id$/);
+    assert.ok(directStreamCalls.includes('https://cdn.pluto.tv/live/direct.m3u8'),
+      'direct sources should be probed before playback');
+
+    globalThis.fetch = async (url) => String(url).includes('/verify?')
+      ? response({ ok: false, m3u8: '' })
+      : response({ m3u8: 'https://untrusted.example.test/live.m3u8' });
+    await assert.rejects(verifyPluto('untrusted'), /temporarily offline/i,
+      'streams outside trusted Pluto CDN hosts should be rejected');
 
     globalThis.fetch = async () => response({ ok: false, m3u8: '' });
     await assert.rejects(verifyPluto('offline'), /temporarily offline/i);
@@ -228,10 +273,16 @@ try {
     'placeholder ids in generated stream URLs should still be rejected');
   assert.deepEqual(getPlutoPlaybackTarget({ streamUrl: 'https://provider.example.test/play?id=valid-id' }), { channelId: 'valid-id' },
     'provider playback URLs with real ids should route through verification');
-  assert.equal(getPlutoPlaybackUrl({ playUrl: 'https://cdn.example.test/live/master.m3u8' }), 'https://cdn.example.test/live/master.m3u8',
+  assert.equal(getPlutoPlaybackUrl({ playUrl: 'https://cdn.pluto.tv/live/master.m3u8' }), 'https://cdn.pluto.tv/live/master.m3u8',
     'a direct provider media URL should be accepted without inventing an id');
-  assert.deepEqual(getPlutoPlaybackTarget({ playUrl: 'https://cdn.example.test/live/master.m3u8' }), { url: 'https://cdn.example.test/live/master.m3u8' },
+  assert.deepEqual(getPlutoPlaybackTarget({ playUrl: 'https://cdn.pluto.tv/live/master.m3u8' }), { url: 'https://cdn.pluto.tv/live/master.m3u8' },
     'direct media URLs should open in the player');
+  assert.equal(isTrustedPlutoMediaUrl('https://cdn.plutotv.net/live/master.m3u8'), true,
+    'the trusted Pluto TV media host family should be accepted');
+  assert.equal(isTrustedPlutoMediaUrl('http://cdn.pluto.tv/live/master.m3u8'), false,
+    'unencrypted media should not be played');
+  assert.equal(isTrustedPlutoMediaUrl('https://cdn.example.test/live/master.m3u8'), false,
+    'untrusted stream hosts should not be played');
   assert.equal(getPlutoPlaybackUrl({ streamUrl: 'https://provider.example.test/play?id=undefined' }), '',
     'a provider URL with a placeholder id must not be treated as a direct stream');
   assert.equal(getPlutoPlaybackTarget({ streamUrl: 'https://provider.example.test/play?id=undefined', slug: 'news' }), undefined,
