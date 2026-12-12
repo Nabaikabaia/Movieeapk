@@ -69,7 +69,7 @@ import {
 import { NabeesOrbitMark } from '@/lib/ui';
 import { MOVIEBOX_STREAM_HEADERS } from '@/lib/config';
 import { attachPlutoWebPlayback } from '@/lib/plutoWebPlayback';
-import { RotateToLandscapeButton, SwipeFeedbackOverlay } from '@/components/PlayerEnhancementOverlays';
+import { SwipeFeedbackOverlay } from '@/components/PlayerEnhancementOverlays';
 import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
 import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
 import { getDownloadAudioLabel, getDownloadAudioVariantKey, normalizeDownloadResolution } from '@/lib/downloadVariants';
@@ -266,6 +266,7 @@ export default function Player() {
   const [bufferedTime, setBufferedTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState(1);
+  const [videoFit, setVideoFit] = useState<'contain' | 'cover'>('contain');
   const [volume, setVolume] = useState(1);
   const [brightness, setBrightness] = useState(0.5);
   const [brightnessAvailable, setBrightnessAvailable] = useState(false);
@@ -722,9 +723,9 @@ export default function Player() {
       const pendingSeekTime = pendingSeekTimeRef.current;
       const isCurrentSeekUpdate = isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, event.currentTime);
       if (isCurrentSeekUpdate) {
-        pendingSeekTimeRef.current = null;
-        if (pendingSeekTimer.current) clearTimeout(pendingSeekTimer.current);
-        pendingSeekTimer.current = undefined;
+        if (pendingSeekTime !== null) {
+          pendingSeekTimeRef.current = event.currentTime;
+        }
         currentTimeRef.current = event.currentTime;
         setCurrentTime(event.currentTime);
       }
@@ -1060,6 +1061,9 @@ export default function Player() {
   }, [subtitleMediaKey, preferences.preferredSubtitleLanguage]);
   const progress = duration > 0 && Number.isFinite(duration) ? Math.min(1, currentTime / duration) : 0;
   const bufferedProgress = duration > 0 && Number.isFinite(duration) ? Math.min(1, bufferedTime / duration) : 0;
+  const subtitleTimingDescription = effectiveSubtitleOffsetSeconds === 0
+    ? 'captions are in sync'
+    : `captions appear ${Math.abs(effectiveSubtitleOffsetSeconds)} seconds ${effectiveSubtitleOffsetSeconds > 0 ? 'later' : 'earlier'}`;
   const isBuffering = !isSportsEmbed && shouldShowBufferingIndicator({
     url,
     status: playerStatus,
@@ -1374,6 +1378,11 @@ export default function Player() {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     if (playing) hideTimer.current = setTimeout(() => setControlsVisible(false), 3500);
   };
+  const showPlayerHelp = () => {
+    setPlayerNotice('Tap once to show controls. Double-tap either side to skip 10 seconds.');
+    revealControls();
+    setTimeout(() => setPlayerNotice(''), 2800);
+  };
   const togglePlayback = () => {
     revealControls();
     if (isPluto) {
@@ -1627,7 +1636,7 @@ export default function Player() {
           ref={videoViewRef}
           player={player}
           style={!isLandscape ? [styles.portraitVideo, { height: portraitStageHeight }] : StyleSheet.absoluteFill}
-          contentFit="contain"
+          contentFit={videoFit}
           surfaceType={Platform.OS === 'android' ? 'textureView' : undefined}
           nativeControls={false}
           allowsPictureInPicture={pipSupported}
@@ -1660,7 +1669,7 @@ export default function Player() {
           testID="player-close"
           style={[styles.closeButton, !isLandscape && styles.closeButtonPortrait, { top: insets.top + 8 }]}
         >
-          <Ionicons name="close" size={20} color={colors.foreground} />
+          <Ionicons name="chevron-back" size={23} color={colors.foreground} />
         </Pressable>
       ) : null}
 
@@ -1719,20 +1728,28 @@ export default function Player() {
               <Text numberOfLines={1} style={styles.title}>{title}</Text>
               <Text numberOfLines={1} style={styles.subtitle}>{partialStatus}</Text>
             </View>
-            {orientationSupported && !isLandscape ? (
-              <RotateToLandscapeButton
-                isPortrait={!isLandscape}
-                isLandscapeLocked={landscapeLocked}
-                onPress={() => void (landscapeLocked ? restorePlayerOrientation() : rotateToLandscape())}
-              />
-            ) : null}
-              <Pressable onPress={() => { setSettingsOpen(true); revealControls(); }} accessibilityLabel={`Video quality ${selectedQuality || 'automatic'}`} style={({ pressed }) => [styles.qualityBadge, pressed && styles.pressed]}>
-              <Text style={styles.qualityBadgeText}>
-                {routeSources.length > 1
-                  ? `FEED ${Math.max(1, routeSources.findIndex((source) => source.url === url) + 1)}`
-                  : selectedQuality ? `${selectedQuality.replace(/p$/i, '')}p` : isLive ? 'LIVE' : 'AUTO'}
-              </Text>
-            </Pressable>
+            <View style={styles.headerActions}>
+              <Pressable
+                onPress={showPlayerHelp}
+                accessibilityRole="button"
+                accessibilityLabel="Player help"
+                testID="player-help"
+                style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}
+              >
+                <Ionicons name="help-circle-outline" size={21} color="#fff" />
+                <Text style={styles.headerActionLabel}>Help</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => { setSettingsOpen(true); revealControls(); }}
+                accessibilityRole="button"
+                accessibilityLabel="Open playback settings"
+                testID="player-settings"
+                style={({ pressed }) => [styles.headerAction, pressed && styles.pressed]}
+              >
+                <Ionicons name="settings-outline" size={20} color="#fff" />
+                <Text style={styles.headerActionLabel}>Settings</Text>
+              </Pressable>
+            </View>
           </View>
 
             {settingsOpen ? (
@@ -1955,12 +1972,18 @@ export default function Player() {
                       disabled={!canAdjustSubtitleOffset}
                       accessibilityRole="button"
                       accessibilityLabel="Show captions earlier"
+                      accessibilityHint="Moves captions 0.5 seconds earlier without interrupting or seeking the video."
+                      accessibilityValue={{ text: `Current correction: ${subtitleTimingDescription}` }}
                       testID="subtitle-timing-earlier"
                       style={[styles.subtitleStyleButton, !canAdjustSubtitleOffset && styles.disabledControl]}
                     >
                       <Ionicons name="remove" size={16} color="#fff" />
                     </Pressable>
-                    <Text style={styles.subtitleSizeValue}>
+                    <Text
+                      accessibilityLabel={`Current caption timing correction: ${subtitleTimingDescription}. Select a timing button to adjust it.`}
+                      accessibilityLiveRegion="polite"
+                      style={styles.subtitleSizeValue}
+                    >
                       {effectiveSubtitleOffsetSeconds > 0 ? '+' : ''}{effectiveSubtitleOffsetSeconds.toFixed(1)}s
                     </Text>
                     <Pressable
@@ -1968,6 +1991,8 @@ export default function Player() {
                       disabled={!canAdjustSubtitleOffset}
                       accessibilityRole="button"
                       accessibilityLabel="Show captions later"
+                      accessibilityHint="Moves captions 0.5 seconds later without interrupting or seeking the video."
+                      accessibilityValue={{ text: `Current correction: ${subtitleTimingDescription}` }}
                       testID="subtitle-timing-later"
                       style={[styles.subtitleStyleButton, !canAdjustSubtitleOffset && styles.disabledControl]}
                     >
@@ -1977,7 +2002,9 @@ export default function Player() {
                       onPress={resetSubtitleOffset}
                       disabled={!canAdjustSubtitleOffset || effectiveSubtitleOffsetSeconds === 0}
                       accessibilityRole="button"
-                      accessibilityLabel="Reset caption timing"
+                      accessibilityLabel="Reset caption timing to zero"
+                      accessibilityHint="Clears the correction without interrupting or seeking the video."
+                      accessibilityValue={{ text: `Current correction: ${subtitleTimingDescription}` }}
                       testID="subtitle-timing-reset"
                       style={[styles.subtitleStyleButton, (!canAdjustSubtitleOffset || effectiveSubtitleOffsetSeconds === 0) && styles.disabledControl]}
                     >
@@ -2104,23 +2131,22 @@ export default function Player() {
           {!isBuffering ? (
           <View style={[styles.centerDock, isLandscape ? styles.centerDockLandscape : styles.centerDockPortrait]}>
             <View style={[styles.centerControls, !isLandscape && styles.centerControlsPortrait]}>
-            {previousEpisode ? (
-              <Pressable onPress={() => navigateEpisode(previousEpisode)} accessibilityLabel="Previous episode" testID="player-previous-episode" style={({ pressed }) => [styles.episodeSkipButton, pressed && styles.pressed]}>
-                <Ionicons name="play-skip-back" color="#fff" size={20} />
-              </Pressable>
-            ) : null}
             {!displayedFailure ? (
               <>
-                <Pressable onPress={() => { seekToTime(currentTimeRef.current - 10); revealControls(); }} accessibilityLabel="Back ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
-                  <Ionicons name="play-back" color="#fff" size={22} />
-                  <Text style={styles.skipText}>10</Text>
+                <Pressable onPress={() => { seekToTime(currentTimeRef.current - 10); revealControls(); }} accessibilityRole="button" accessibilityLabel="Back ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
+                  <View style={styles.skipIconWrap}>
+                    <Ionicons name="play-back-circle-outline" color="#fff" size={31} />
+                    <Text style={styles.skipText}>10</Text>
+                  </View>
                 </Pressable>
-                <Pressable onPress={togglePlayback} accessibilityLabel={playing ? 'Pause video' : 'Play video'} testID="player-play-pause" style={({ pressed }) => [styles.playButton, !isLandscape && styles.playButtonPortrait, { backgroundColor: colors.primary, borderColor: 'rgba(255,255,255,.32)' }, pressed && styles.pressed]}>
-                  <Ionicons name={playing ? 'pause' : 'play'} color="#fff" size={26} />
+                <Pressable onPress={togglePlayback} accessibilityRole="button" accessibilityLabel={playing ? 'Pause video' : 'Play video'} testID="player-play-pause" style={({ pressed }) => [styles.playButton, !isLandscape && styles.playButtonPortrait, pressed && styles.pressed]}>
+                  <Ionicons name={playing ? 'pause' : 'play'} color="#fff" size={32} />
                 </Pressable>
-                <Pressable onPress={() => { seekToTime(currentTimeRef.current + 10); revealControls(); }} accessibilityLabel="Forward ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
-                  <Ionicons name="play-forward" color="#fff" size={22} />
-                  <Text style={styles.skipText}>10</Text>
+                <Pressable onPress={() => { seekToTime(currentTimeRef.current + 10); revealControls(); }} accessibilityRole="button" accessibilityLabel="Forward ten seconds" style={({ pressed }) => [styles.skipButton, !isLandscape && styles.skipButtonPortrait, pressed && styles.pressed]}>
+                  <View style={styles.skipIconWrap}>
+                    <Ionicons name="play-forward-circle-outline" color="#fff" size={31} />
+                    <Text style={styles.skipText}>10</Text>
+                  </View>
                 </Pressable>
               </>
             ) : (
@@ -2163,11 +2189,6 @@ export default function Player() {
                 ) : null}
               </View>
             )}
-            {nextEpisode ? (
-              <Pressable onPress={() => navigateEpisode(nextEpisode)} accessibilityLabel="Next episode" testID="player-next-episode" style={({ pressed }) => [styles.episodeSkipButton, pressed && styles.pressed]}>
-                <Ionicons name="play-skip-forward" color="#fff" size={20} />
-              </Pressable>
-            ) : null}
             </View>
           </View>
           ) : null}
@@ -2176,17 +2197,12 @@ export default function Player() {
             {!isLive ? (
               <>
                 <View style={[styles.timelineSection, !isLandscape && styles.timelineSectionPortrait]}>
-                  <View style={styles.timelineLabels}>
+                  <View style={styles.timelineLineRow}>
                     <Text style={styles.timeLabel}>{formatTime(isScrubbing ? scrubTime : currentTime)}</Text>
-                    <Text style={styles.timeDivider}>/</Text>
-                    <Text style={styles.timeLabelMuted}>{formatTime(duration)}</Text>
-                    <View style={{ flex: 1 }} />
-                    {selectedQuality ? <Text style={styles.timelineQuality}>{selectedQuality.replace(/p$/i, '')}p</Text> : null}
-                  </View>
                   <View
                     {...seekPanResponder.panHandlers}
                     onLayout={(event) => setTrackWidth(Math.max(1, event.nativeEvent.layout.width))}
-                    style={!isLandscape ? styles.progressTouchAreaPortrait : styles.progressTouchArea}
+                    style={[styles.progressTouchArea, !isLandscape && styles.progressTouchAreaPortrait, styles.progressTouchAreaInline]}
                   >
                     <Pressable
                       accessibilityRole="adjustable"
@@ -2205,6 +2221,9 @@ export default function Player() {
                       </View>
                     ) : null}
                   </View>
+                    <Text style={styles.timeLabelMuted}>{formatTime(duration)}</Text>
+                    {selectedQuality ? <Text style={styles.timelineQuality}>{selectedQuality.replace(/p$/i, '')}p</Text> : null}
+                  </View>
                 </View>
               </>
             ) : (
@@ -2215,36 +2234,64 @@ export default function Player() {
               </View>
             )}
             <View style={[styles.quickActionRow, !isLandscape && styles.quickActionRowPortrait]}>
-              {isLandscape && !isLocal && !isPartialDownload && !isSportsContent && !isLive && !!url ? (
-                <Pressable
-                  onPress={() => void downloadCurrentVideo()}
-                  accessibilityLabel="Download this video"
-                  style={({ pressed }) => [styles.downloadButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="download-outline" size={18} color="#fff" />
-                  <Text style={styles.downloadLabel}>Download</Text>
-                </Pressable>
-              ) : <View style={styles.quickActionSpacer} />}
+              <View style={[styles.quickActionLeftGroup, !isLandscape && styles.quickActionLeftGroupPortrait]}>
+                {previousEpisode ? (
+                  <Pressable onPress={() => navigateEpisode(previousEpisode)} accessibilityRole="button" accessibilityLabel="Previous episode" testID="player-previous-episode" style={({ pressed }) => [styles.episodeSkipButton, pressed && styles.pressed]}>
+                    <Ionicons name="play-skip-back" color="#fff" size={20} />
+                  </Pressable>
+                ) : null}
+                {nextEpisode ? (
+                  <Pressable onPress={() => navigateEpisode(nextEpisode)} accessibilityRole="button" accessibilityLabel="Next episode" testID="player-next-episode" style={({ pressed }) => [styles.episodeSkipButton, pressed && styles.pressed]}>
+                    <Ionicons name="play-skip-forward" color="#fff" size={20} />
+                  </Pressable>
+                ) : null}
+                {isLandscape && !isLocal && !isPartialDownload && !isSportsContent && !isLive && !!url ? (
+                  <Pressable onPress={() => void downloadCurrentVideo()} accessibilityRole="button" accessibilityLabel="Download this video" style={({ pressed }) => [styles.downloadButton, pressed && styles.pressed]}>
+                    <Ionicons name="download-outline" size={18} color="#fff" />
+                    <Text style={styles.downloadLabel}>Download</Text>
+                  </Pressable>
+                ) : null}
+              </View>
               <View style={[styles.quickActionGroup, !isLandscape && styles.quickActionGroupPortrait]}>
-                <Pressable onPress={() => setVolume((value) => value > 0 ? 0 : 1)} accessibilityLabel={volume > 0 ? 'Mute video' : 'Unmute video'} style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}>
-                  <Ionicons name={volume > 0 ? 'volume-high-outline' : 'volume-mute-outline'} size={18} color="#fff" />
+                <Pressable
+                  onPress={() => setVideoFit((fit) => fit === 'contain' ? 'cover' : 'contain')}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Video fit ${videoFit === 'contain' ? 'contain' : 'crop to fill'}`}
+                  accessibilityHint="Switches between showing the full frame and filling the screen."
+                  testID="player-fit-mode"
+                  style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}
+                >
+                  <Ionicons name={videoFit === 'contain' ? 'scan-outline' : 'contract-outline'} size={isLandscape ? 18 : 16} color="#fff" />
+                  <Text style={styles.actionButtonLabel}>Fit</Text>
                 </Pressable>
-                <Pressable onPress={() => { setSettingsOpen(true); revealControls(); }} accessibilityLabel="Open subtitles" testID="player-subtitles" style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}>
-                  <Ionicons name="text-outline" size={19} color="#fff" />
+                <Pressable onPress={() => { setSettingsOpen(true); revealControls(); }} accessibilityRole="button" accessibilityLabel="Open audio and subtitle options" testID="player-subtitles" style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}>
+                  <Ionicons name="chatbox-ellipses-outline" size={isLandscape ? 18 : 16} color="#fff" />
+                  <Text style={styles.actionButtonLabel}>{isLandscape ? 'Language' : 'Subs'}</Text>
                 </Pressable>
-                <Pressable onPress={() => { setSettingsOpen((open) => !open); revealControls(); }} accessibilityLabel="Open playback settings" testID="player-settings" style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, settingsOpen && styles.actionButtonActive, pressed && styles.pressed]}>
-                  <Ionicons name="flash-outline" size={18} color="#fff" />
+                <Pressable
+                  onPress={() => chooseSpeed(speedSteps[(speedSteps.indexOf(speed) + 1) % speedSteps.length])}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Playback speed ${speed} times`}
+                  accessibilityHint="Cycles through playback speeds."
+                  testID="player-speed"
+                  style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}
+                >
+                  <Ionicons name="speedometer-outline" size={isLandscape ? 18 : 16} color="#fff" />
+                  <Text style={styles.actionButtonLabel}>{speed}×</Text>
                 </Pressable>
-                <Pressable onPress={() => { setControlsLocked(true); setControlsVisible(false); }} accessibilityLabel="Lock player controls" testID="player-lock" style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}>
-                  <Ionicons name="lock-closed-outline" size={17} color="#fff" />
+                <Pressable onPress={() => { setControlsLocked(true); setControlsVisible(false); }} accessibilityRole="button" accessibilityLabel="Lock player controls" testID="player-lock" style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}>
+                  <Ionicons name="lock-closed-outline" size={isLandscape ? 17 : 15} color="#fff" />
+                  <Text style={styles.actionButtonLabel}>Lock</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => void (landscapeLocked ? restorePlayerOrientation() : rotateToLandscape())}
-                  accessibilityLabel={landscapeLocked ? 'Exit fullscreen' : 'Enter fullscreen in Moviehub'}
+                  accessibilityRole="button"
+                  accessibilityLabel={landscapeLocked ? 'Exit fullscreen' : 'Rotate to fullscreen'}
                   testID="player-custom-fullscreen"
                   style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}
                 >
-                  <Ionicons name={landscapeLocked ? 'contract-outline' : 'scan-outline'} size={18} color="#fff" />
+                  <Ionicons name={landscapeLocked ? 'contract-outline' : 'phone-portrait-outline'} size={isLandscape ? 18 : 16} color="#fff" />
+                  <Text style={styles.actionButtonLabel}>{landscapeLocked ? 'Exit' : 'Rotate'}</Text>
                 </Pressable>
               </View>
             </View>
@@ -2361,13 +2408,16 @@ const styles = StyleSheet.create({
   chromePortrait: { position: 'absolute', top: 0, left: 0, right: 0, justifyContent: 'space-between' },
   topFade: { position: 'absolute', top: 0, left: 0, right: 0, height: 250 },
   bottomFade: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 300 },
-  closeButton: { position: 'absolute', left: 18, width: 48, height: 48, zIndex: 12, borderRadius: 24, backgroundColor: 'rgba(24,26,30,.68)', borderWidth: 1, borderColor: 'rgba(255,255,255,.3)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: .34, shadowRadius: 14, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
-  closeButtonPortrait: { left: 12, width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(12,13,15,.52)', borderWidth: 0, shadowOpacity: 0, elevation: 0 },
-  topBar: { paddingHorizontal: 20, paddingLeft: 78, paddingBottom: 18, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  topBarPortrait: { paddingHorizontal: 14, paddingLeft: 65, paddingBottom: 5, gap: 8 },
+  closeButton: { position: 'absolute', left: 18, width: 42, height: 42, zIndex: 12, borderRadius: 21, backgroundColor: 'rgba(8,9,11,.48)', borderWidth: 1, borderColor: 'rgba(255,255,255,.2)', alignItems: 'center', justifyContent: 'center' },
+  closeButtonPortrait: { left: 12, width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(8,9,11,.54)' },
+  topBar: { paddingHorizontal: 20, paddingLeft: 78, paddingBottom: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  topBarPortrait: { paddingHorizontal: 14, paddingLeft: 62, paddingBottom: 5, gap: 8 },
   titleWrap: { flex: 1, minWidth: 0 },
-  title: { color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 17, letterSpacing: .1 },
-  subtitle: { color: 'rgba(242,239,232,.68)', fontFamily: 'Outfit_500Medium', fontSize: 9, letterSpacing: 1.15, marginTop: 5 },
+  title: { color: '#fff', fontFamily: 'Outfit_600SemiBold', fontSize: 15, letterSpacing: .05 },
+  subtitle: { color: 'rgba(255,255,255,.64)', fontFamily: 'Outfit_400Regular', fontSize: 9, letterSpacing: .1, marginTop: 3 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 13 },
+  headerAction: { minWidth: 35, alignItems: 'center', justifyContent: 'center', gap: 1 },
+  headerActionLabel: { color: 'rgba(255,255,255,.84)', fontFamily: 'Outfit_400Regular', fontSize: 8 },
   iconButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(235,238,242,.13)', borderWidth: 1, borderColor: 'rgba(255,255,255,.25)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: .28, shadowRadius: 12, shadowOffset: { width: 0, height: 5 }, elevation: 5 },
   iconButtonActive: { backgroundColor: 'rgba(228,17,17,.42)', borderColor: 'rgba(255,255,255,.38)' },
   qualityBadge: { minWidth: 58, height: 38, paddingHorizontal: 13, borderRadius: 12, backgroundColor: 'rgba(16,18,22,.48)', borderWidth: 1, borderColor: 'rgba(255,255,255,.25)', alignItems: 'center', justifyContent: 'center' },
@@ -2411,25 +2461,28 @@ const styles = StyleSheet.create({
   centerDock: { minHeight: 120, alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
   centerDockLandscape: { minHeight: 108 },
   centerDockPortrait: { minHeight: 47, transform: [{ translateY: 2 }] },
-  centerControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24, paddingHorizontal: 10 },
-  centerControlsPortrait: { gap: 17, paddingHorizontal: 7 },
-  episodeSkipButton: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center', opacity: .82 },
-  skipButton: { width: 56, height: 58, borderRadius: 28, backgroundColor: 'rgba(14,16,20,.38)', borderWidth: 1, borderColor: 'rgba(255,255,255,.22)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: .25, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
-  skipButtonPortrait: { width: 42, height: 44, borderRadius: 22, backgroundColor: 'rgba(14,16,20,.22)', borderWidth: 0 },
-  skipText: { color: '#fff', fontSize: 9, fontFamily: 'Outfit_600SemiBold', marginTop: -3, textShadowColor: 'rgba(0,0,0,.5)', textShadowRadius: 3 },
-  playButton: { width: 72, height: 72, borderRadius: 36, backgroundColor: 'rgba(228,17,17,.96)', borderWidth: 2, borderColor: 'rgba(255,255,255,.72)', alignItems: 'center', justifyContent: 'center', paddingLeft: 2, shadowColor: '#000', shadowOpacity: .38, shadowRadius: 15, shadowOffset: { width: 0, height: 7 }, elevation: 10 },
-  playButtonPortrait: { width: 54, height: 54, borderRadius: 27, borderWidth: 1 },
+  centerControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 38, paddingHorizontal: 10 },
+  centerControlsPortrait: { gap: 22, paddingHorizontal: 7 },
+  episodeSkipButton: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,.08)' },
+  skipButton: { width: 54, height: 58, borderRadius: 28, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  skipButtonPortrait: { width: 42, height: 44 },
+  skipIconWrap: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  skipText: { position: 'absolute', color: '#fff', fontSize: 8, fontFamily: 'Outfit_700Bold', textShadowColor: 'rgba(0,0,0,.5)', textShadowRadius: 3 },
+  playButton: { width: 68, height: 68, borderRadius: 34, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', paddingLeft: 4 },
+  playButtonPortrait: { width: 58, height: 58, borderRadius: 29 },
   pressed: { transform: [{ scale: .94 }], opacity: .86 },
-  bottomBar: { paddingHorizontal: 20, paddingTop: 18, marginHorizontal: 14, marginBottom: 9 },
+  bottomBar: { paddingHorizontal: 20, paddingTop: 16, marginHorizontal: 14, marginBottom: 9 },
   bottomBarPortrait: { paddingHorizontal: 14, paddingTop: 0, marginHorizontal: 4, marginBottom: 0 },
   timelineSection: { marginBottom: 12 },
   timelineSectionPortrait: { marginBottom: 3 },
+  timelineLineRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   timelineLabels: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 2 },
   timeDivider: { color: 'rgba(255,255,255,.38)', fontFamily: 'Outfit_400Regular', fontSize: 11 },
   timeLabelMuted: { color: 'rgba(255,255,255,.55)', fontFamily: 'Outfit_500Medium', fontSize: 11, fontVariant: ['tabular-nums'] },
   timelineQuality: { color: 'rgba(255,255,255,.72)', fontFamily: 'Outfit_600SemiBold', fontSize: 9, letterSpacing: .9 },
   progressTouchArea: { height: 38, justifyContent: 'center' },
   progressTouchAreaPortrait: { height: 23, justifyContent: 'center' },
+  progressTouchAreaInline: { flex: 1, marginHorizontal: 2 },
   progressTrack: { height: 3, borderRadius: 3, backgroundColor: 'rgba(255,255,255,.35)', overflow: 'visible' },
   progressTrackPressed: { height: 6 },
   bufferedTrack: { position: 'absolute', top: 0, left: 0, height: 3, borderRadius: 3, backgroundColor: 'rgba(255,255,255,.52)' },
@@ -2446,10 +2499,13 @@ const styles = StyleSheet.create({
   quickActionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,.18)' },
   quickActionRowPortrait: { paddingTop: 3, borderTopWidth: 0 },
   quickActionSpacer: { flex: 1 },
-  quickActionGroup: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  quickActionGroupPortrait: { gap: 5 },
-  actionButton: { width: 42, height: 42, borderRadius: 14, backgroundColor: 'rgba(17,19,23,.46)', borderWidth: 1, borderColor: 'rgba(255,255,255,.2)', alignItems: 'center', justifyContent: 'center' },
-  actionButtonPortrait: { width: 34, height: 34, borderRadius: 12 },
+  quickActionLeftGroup: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  quickActionLeftGroupPortrait: { gap: 2 },
+  quickActionGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  quickActionGroupPortrait: { gap: 2 },
+  actionButton: { minWidth: 48, height: 38, paddingHorizontal: 8, borderRadius: 12, backgroundColor: 'rgba(12,14,17,.52)', borderWidth: 1, borderColor: 'rgba(255,255,255,.18)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+  actionButtonPortrait: { minWidth: 36, height: 34, paddingHorizontal: 4, borderRadius: 11, gap: 2, borderWidth: 0 },
+  actionButtonLabel: { color: 'rgba(255,255,255,.9)', fontFamily: 'Outfit_500Medium', fontSize: 9 },
   actionButtonActive: { borderColor: 'rgba(255,255,255,.65)', backgroundColor: 'rgba(255,255,255,.18)' },
   liveRow: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 37, marginBottom: 4 },
   liveDot: { width: 7, height: 7, borderRadius: 4 },

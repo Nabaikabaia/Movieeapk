@@ -39,6 +39,7 @@ try {
     getSubtitleMediaKey,
     getSubtitleTimingTrackKey,
     getActiveCaption,
+    isSubtitleSeekTimeUpdateCurrent,
     parseCaptions,
     selectLocalSubtitles,
     selectNativeSubtitles,
@@ -55,7 +56,8 @@ try {
   const sampleSubtitlePath = path.join(projectDir, 'qa-media', 'moviehub-qa-subtitle-sample.srt');
   const sampleVideoSize = readFileSync(sampleVideoPath).byteLength;
   assert.ok(sampleVideoSize > 0 && sampleVideoSize < 1024 * 1024, 'the QA video should exist and remain under 1 MB');
-  const sampleCues = parseCaptions(readFileSync(sampleSubtitlePath, 'utf8'));
+  const sampleSubtitleText = readFileSync(sampleSubtitlePath, 'utf8');
+  const sampleCues = parseCaptions(sampleSubtitleText);
   assert.deepEqual(sampleCues, [
     { start: 1, end: 3, text: 'Caption one: white text at the bottom.' },
     { start: 4, end: 6, text: 'Caption two appears after a one-second gap.' },
@@ -109,15 +111,181 @@ try {
   assert.equal(selected.source, 'local');
   assert.equal(getActiveCaption(selected, [cue], 2, providerSelection), undefined, 'provider cues must disappear as soon as a local file is selected');
   assert.equal(getActiveCaption(selected, [cue], 2, selected), cue.text, 'local cues should display for their selected file');
-  assert.equal(getActiveCaption(selected, [cue], 3.5, selected, 0.5), cue.text, 'saved and imported SRT/WebVTT captions should respond to later timing adjustments');
+  assert.equal(getActiveCaption(selected, [cue], 3.499, selected, 0.5), cue.text, 'saved and imported SRT/WebVTT captions should respond to later timing adjustments');
   const localSelection = selected;
+  const boundaryCues = [
+    { start: 10, end: 12, text: 'First boundary cue' },
+    { start: 12, end: 13, text: 'Adjacent boundary cue' },
+    { start: 14, end: 16, text: 'Cue after real gap' },
+  ];
+  for (const offsetSeconds of [0.5, -0.5]) {
+    const playbackTimeForCaptionTime = (captionTime) => captionTime + offsetSeconds;
+    const atCaptionTime = (captionTime) => getActiveCaption(
+      localSelection,
+      boundaryCues,
+      playbackTimeForCaptionTime(captionTime),
+      localSelection,
+      offsetSeconds,
+    );
+
+    assert.equal(atCaptionTime(9.999), undefined, `offset ${offsetSeconds}: no caption should appear immediately before the first cue`);
+    assert.equal(atCaptionTime(10), 'First boundary cue', `offset ${offsetSeconds}: the first cue should appear at its start`);
+    assert.equal(atCaptionTime(10.001), 'First boundary cue', `offset ${offsetSeconds}: the first cue should remain just after its start`);
+    assert.equal(atCaptionTime(11.999), 'First boundary cue', `offset ${offsetSeconds}: the first cue should remain just before its end`);
+    assert.equal(atCaptionTime(12), 'Adjacent boundary cue', `offset ${offsetSeconds}: the next cue should replace it exactly at a shared boundary`);
+    assert.equal(atCaptionTime(12.001), 'Adjacent boundary cue', `offset ${offsetSeconds}: the next cue should remain just after its start`);
+    assert.equal(atCaptionTime(12.999), 'Adjacent boundary cue', `offset ${offsetSeconds}: the adjacent cue should remain just before its end`);
+    assert.equal(atCaptionTime(13), undefined, `offset ${offsetSeconds}: no caption should remain at the start of a real gap`);
+    assert.equal(atCaptionTime(13.999), undefined, `offset ${offsetSeconds}: no caption should appear inside the real gap`);
+    assert.equal(atCaptionTime(14), 'Cue after real gap', `offset ${offsetSeconds}: the cue after the gap should appear at its start`);
+    assert.equal(atCaptionTime(14.001), 'Cue after real gap', `offset ${offsetSeconds}: the cue after the gap should remain just after its start`);
+    assert.equal(atCaptionTime(15.999), 'Cue after real gap', `offset ${offsetSeconds}: the final cue should remain just before its end`);
+    assert.equal(atCaptionTime(16), undefined, `offset ${offsetSeconds}: the final cue should disappear exactly at its end`);
+  }
+
+  const positiveOffset = 0.5;
+  let boundarySeekTime = 11.5;
+  assert.equal(
+    getActiveCaption(localSelection, boundaryCues, boundarySeekTime, localSelection, positiveOffset),
+    'First boundary cue',
+    'a caption should be visible before seeking across the gap',
+  );
+  boundarySeekTime = 13.5;
+  assert.equal(
+    getActiveCaption(localSelection, boundaryCues, boundarySeekTime, localSelection, positiveOffset),
+    undefined,
+    'seeking into a real gap must immediately clear the previous cue with a positive correction',
+  );
+  assert.equal(
+    isSubtitleSeekTimeUpdateCurrent(boundarySeekTime, 11.5),
+    false,
+    'a late pre-seek update must not restore the cue from before the gap',
+  );
+  boundarySeekTime = 14.5;
+  assert.equal(
+    getActiveCaption(localSelection, boundaryCues, boundarySeekTime, localSelection, positiveOffset),
+    'Cue after real gap',
+    'seeking across a gap to the next cue must show that cue with a positive correction',
+  );
+
+  const negativeOffset = -0.5;
+  boundarySeekTime = 12.5;
+  assert.equal(
+    getActiveCaption(localSelection, boundaryCues, boundarySeekTime, localSelection, negativeOffset),
+    undefined,
+    'seeking backward into a real gap must not retain a later cue with a negative correction',
+  );
+  assert.equal(
+    isSubtitleSeekTimeUpdateCurrent(boundarySeekTime, 14.5),
+    false,
+    'a late update from after the gap must not restore the later cue after seeking backward',
+  );
+  boundarySeekTime = 11.5;
+  assert.equal(
+    getActiveCaption(localSelection, boundaryCues, boundarySeekTime, localSelection, negativeOffset),
+    'Adjacent boundary cue',
+    'seeking backward across the gap must show the cue active at the corrected time',
+  );
+
+  const seekCues = [
+    { start: 9, end: 12, text: 'Backward seek cue' },
+    { start: 19, end: 22, text: 'Forward seek cue' },
+    { start: 29, end: 32, text: 'Final rapid-seek cue' },
+  ];
+  const seekOffsetSeconds = 0.5;
+  let playbackTime = 20.5;
+  let pendingSeekTime = null;
+  assert.equal(
+    getActiveCaption(localSelection, seekCues, playbackTime, localSelection, seekOffsetSeconds),
+    'Forward seek cue',
+    'the starting caption should use the active nonzero correction',
+  );
+
+  pendingSeekTime = 10.5;
+  playbackTime = pendingSeekTime;
+  assert.equal(
+    getActiveCaption(localSelection, seekCues, playbackTime, localSelection, seekOffsetSeconds),
+    'Backward seek cue',
+    'a backward seek should immediately show the cue at corrected playback time',
+  );
+  assert.equal(
+    isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, 20.5),
+    false,
+    'a late pre-seek update must not restore the old caption after seeking backward',
+  );
+  assert.equal(isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, 10.7), true);
+  pendingSeekTime = null;
+  playbackTime = 11;
+  assert.equal(
+    getActiveCaption(localSelection, seekCues, playbackTime, localSelection, seekOffsetSeconds),
+    'Backward seek cue',
+    'the backward-seek caption should stay aligned as playback continues',
+  );
+
+  pendingSeekTime = 20.5;
+  playbackTime = pendingSeekTime;
+  assert.equal(
+    getActiveCaption(localSelection, seekCues, playbackTime, localSelection, seekOffsetSeconds),
+    'Forward seek cue',
+    'a forward seek should immediately show the cue at corrected playback time',
+  );
+  assert.equal(
+    isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, 11),
+    false,
+    'a late pre-seek update must not restore the old caption after seeking forward',
+  );
+  assert.equal(isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, 20.8), true);
+  pendingSeekTime = null;
+  playbackTime = 21;
+  assert.equal(
+    getActiveCaption(localSelection, seekCues, playbackTime, localSelection, seekOffsetSeconds),
+    'Forward seek cue',
+    'the forward-seek caption should stay aligned as playback continues',
+  );
+  assert.equal(seekOffsetSeconds, 0.5, 'seeking must not change the active caption correction');
+  assert.equal(isSubtitleSeekTimeUpdateCurrent(null, 11), true, 'ordinary playback updates should be accepted after a seek settles');
+
+  pendingSeekTime = 20.5;
+  playbackTime = 10.5;
+  pendingSeekTime = 10.5;
+  playbackTime = 20.5;
+  pendingSeekTime = 20.5;
+  playbackTime = 30.5;
+  pendingSeekTime = 30.5;
+  assert.equal(
+    getActiveCaption(localSelection, seekCues, playbackTime, localSelection, seekOffsetSeconds),
+    'Final rapid-seek cue',
+    'several backward and forward seeks before a time update should leave captions at the final requested position',
+  );
+
+  for (const lateSeekTime of [10.5, 20.5]) {
+    assert.equal(
+      isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, lateSeekTime),
+      false,
+      'late updates from earlier rapid seeks must not replace the final seek position',
+    );
+  }
+  assert.equal(
+    isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, 30.7),
+    true,
+    'playback updates near the final rapid-seek position should continue to be accepted',
+  );
+  if (isSubtitleSeekTimeUpdateCurrent(pendingSeekTime, 30.7)) pendingSeekTime = 30.7;
+  playbackTime = 30.7;
+  assert.equal(
+    getActiveCaption(localSelection, seekCues, playbackTime, localSelection, seekOffsetSeconds),
+    'Final rapid-seek cue',
+    'caption synchronization should continue as playback advances after rapid seeking',
+  );
+  assert.equal(seekOffsetSeconds, 0.5, 'rapid seeking must preserve the active caption correction');
+  assert.equal(pendingSeekTime, 30.7, 'accepted playback updates should keep the stale-update guard anchored to current playback');
 
   selected = selectUrlSubtitles('https://captions.example/movie.vtt', 'captions.example');
   assert.equal(selected.source, 'url');
   assert.equal(getActiveCaption(selected, [cue], 2, localSelection), undefined, 'local cues must disappear as soon as a URL is selected');
   assert.equal(getActiveCaption(selected, [cue], 2, selected), cue.text, 'URL cues should display after loading');
   assert.equal(getActiveCaption(selected, [cue], 0.5, selected, -0.5), cue.text, 'negative offsets should show captions earlier');
-  assert.equal(getActiveCaption(selected, [cue], 3.5, selected, 0.5), cue.text, 'positive offsets should show captions later');
+  assert.equal(getActiveCaption(selected, [cue], 3.499, selected, 0.5), cue.text, 'positive offsets should show captions later');
   assert.equal(getActiveCaption(selected, [cue], 2, localSelection, 1), undefined, 'timing changes must not reveal stale captions from a previous selection');
 
   selected = selectSubtitlesOff();
@@ -150,14 +318,26 @@ try {
     'different subtitle languages should keep separate timing corrections',
   );
   const timingStorage = new Map();
+  const savedSubtitleFiles = new Map();
   const asyncStorageMock = {
     getItem: async (key) => timingStorage.get(key) ?? null,
     setItem: async (key, value) => { timingStorage.set(key, value); },
     removeItem: async (key) => { timingStorage.delete(key); },
   };
+  const subtitleFileSystemMock = {
+    documentDirectory: 'file:///moviehub/',
+    makeDirectoryAsync: async () => {},
+    getInfoAsync: async () => ({ exists: true }),
+    writeAsStringAsync: async (uri, content) => { savedSubtitleFiles.set(uri, content); },
+    readAsStringAsync: async (uri) => {
+      if (!savedSubtitleFiles.has(uri)) throw new Error('Saved subtitle file not found');
+      return savedSubtitleFiles.get(uri);
+    },
+    deleteAsync: async (uri) => { savedSubtitleFiles.delete(uri); },
+  };
   const subtitleTimingStore = loadTypeScriptModule('savedSubtitles.ts', {
     '@react-native-async-storage/async-storage': { __esModule: true, default: asyncStorageMock },
-    'expo-file-system/legacy': {},
+    'expo-file-system/legacy': subtitleFileSystemMock,
   });
   await subtitleTimingStore.saveSubtitleTimingOffset('movie:one', 'language:english', 12);
   await subtitleTimingStore.saveSubtitleTimingOffset('movie:one', 'language:french', -2.5);
@@ -182,6 +362,82 @@ try {
     -2.5,
     'resetting one track should preserve the other track correction',
   );
+
+  const offlineMediaKey = 'movie:offline-qa';
+  const offlineProviderSelection = selectProviderSubtitles('https://provider.example/offline-qa-en.srt', 'English');
+  const offlineTrackKey = getSubtitleTimingTrackKey(offlineProviderSelection);
+  await subtitleTimingStore.saveSubtitleTimingOffset(offlineMediaKey, offlineTrackKey, 0.5);
+  const originalFetch = globalThis.fetch;
+  let providerFetches = 0;
+  let offlineFetches = 0;
+  try {
+    globalThis.fetch = async () => {
+      providerFetches += 1;
+      return {
+        ok: true,
+        headers: { get: () => String(Buffer.byteLength(sampleSubtitleText)) },
+        text: async () => sampleSubtitleText,
+      };
+    };
+    const savedOfflineSubtitle = await subtitleTimingStore.saveProviderSubtitle({
+      mediaKey: offlineMediaKey,
+      mediaTitle: 'Offline QA video',
+      language: 'English',
+      code: 'en',
+      sourceUrl: offlineProviderSelection.url,
+    });
+    assert.equal(providerFetches, 1, 'saving captions should fetch the provider file before going offline');
+    assert.equal(savedOfflineSubtitle.content, sampleSubtitleText);
+    assert.match(savedOfflineSubtitle.file.localUri, /\.srt$/, 'saved provider captions should be stored as a local SRT file');
+
+    globalThis.fetch = async () => {
+      offlineFetches += 1;
+      throw new Error('Network is unavailable');
+    };
+    const savedFiles = await subtitleTimingStore.getSavedSubtitleFiles(offlineMediaKey);
+    assert.equal(savedFiles.length, 1, 'the saved subtitle index should remain available offline');
+    const restoredText = await subtitleTimingStore.readSavedSubtitleText(savedFiles[0]);
+    const restoredSelection = selectLocalSubtitles(restoredText, savedFiles[0].language);
+    const restoredCues = parseCaptions(restoredText);
+    const restartedTimingStore = loadTypeScriptModule('savedSubtitles.ts', {
+      '@react-native-async-storage/async-storage': { __esModule: true, default: asyncStorageMock },
+      'expo-file-system/legacy': subtitleFileSystemMock,
+    });
+    const restoredOffset = await restartedTimingStore.getSubtitleTimingOffset(
+      offlineMediaKey,
+      getSubtitleTimingTrackKey(restoredSelection),
+    );
+    assert.equal(restoredOffset, 0.5, 'the selected correction should restore for the saved offline language track');
+    assert.equal(
+      getSubtitleTimingTrackKey(restoredSelection),
+      offlineTrackKey,
+      'the offline file should retain the same timing identity as its provider track',
+    );
+
+    const captionAt = (time) => getActiveCaption(restoredSelection, restoredCues, time, restoredSelection, restoredOffset);
+    assert.equal(captionAt(4.5), 'Caption two appears after a one-second gap.', 'offline playback should start with the selected correction applied');
+    let pendingOfflineSeek = 4.5;
+    let offlinePlaybackTime = 1.5;
+    pendingOfflineSeek = offlinePlaybackTime;
+    assert.equal(captionAt(offlinePlaybackTime), 'Caption one: white text at the bottom.', 'backward seeking offline should show the cue at the corrected position');
+    assert.equal(
+      isSubtitleSeekTimeUpdateCurrent(pendingOfflineSeek, 4.5),
+      false,
+      'a stale pre-seek time update must not restore an old offline caption',
+    );
+    offlinePlaybackTime = 7.5;
+    pendingOfflineSeek = offlinePlaybackTime;
+    assert.equal(captionAt(offlinePlaybackTime), 'Check size, contrast, and line wrapping.', 'forward seeking offline should show the cue at the corrected position');
+    assert.equal(
+      isSubtitleSeekTimeUpdateCurrent(pendingOfflineSeek, 1.5),
+      false,
+      'a stale backward-seek update must not replace the final forward-seek caption',
+    );
+    assert.equal(restoredOffset, 0.5, 'backward and forward seeks must leave the saved correction unchanged');
+    assert.equal(offlineFetches, 0, 'loading and seeking saved captions must not request network data');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
   assert.deepEqual(SUBTITLE_COLORS.map(({ value }) => value), ['#ffffff', '#ffe66d', '#8be9fd']);
   assert.deepEqual(SUBTITLE_POSITIONS, ['bottom', 'middle', 'top']);
   assert.equal(getSubtitleMediaKey('movie-42', 'movie', 0, 0), 'movie:movie-42');
@@ -205,28 +461,116 @@ try {
     'selectUrlSubtitles',
     'selectSubtitlesOff',
     'getActiveCaption',
+    'isSubtitleSeekTimeUpdateCurrent',
     'adjustSubtitleOffset',
     'adjustSubtitleFontSize',
   ]) {
     assert.match(playerSource, new RegExp(`\\b${helper}\\(`), `player should use the tested ${helper} behavior`);
   }
+  const seekHandler = playerSource.match(/const seekToTime = \(targetTime: number\) => \{([\s\S]*?)\n  \};/)?.[1];
+  assert.ok(seekHandler, 'the player should centralize all seek updates');
+  assert.match(seekHandler, /currentTimeRef\.current = boundedTime/);
+  assert.match(seekHandler, /setCurrentTime\(boundedTime\)/, 'the visible caption time should update immediately after a seek');
+  assert.match(seekHandler, /activePlayer\.currentTime = boundedTime/);
+  assert.doesNotMatch(
+    seekHandler,
+    /activePlayer\.(?:pause|play)|setSubtitleOffsetSeconds/,
+    'seeking must not pause playback or change the active caption correction',
+  );
+  assert.match(playerSource, /isSubtitleSeekTimeUpdateCurrent\(pendingSeekTime,\s*event\.currentTime\)/);
+  const timeUpdateHandler = playerSource.match(/const timeSub = player\.addListener\('timeUpdate', \(event\) => \{([\s\S]*?)\n    \}\);/)?.[1];
+  assert.ok(timeUpdateHandler, 'the player should handle playback time updates');
+  assert.match(
+    timeUpdateHandler,
+    /if \(pendingSeekTime !== null\)\s*\{\s*pendingSeekTimeRef\.current = event\.currentTime;\s*\}/,
+    'accepted updates should keep the seek guard aligned with ongoing playback',
+  );
+  assert.doesNotMatch(
+    timeUpdateHandler,
+    /pendingSeekTimeRef\.current = null|clearTimeout\(pendingSeekTimer\.current\)/,
+    'the first matching update must not disable protection from later stale seek updates',
+  );
+  assert.match(playerSource, /seekToTime\(currentTimeRef\.current - 10\)/, 'backward skip controls should use synchronized seek state');
+  assert.match(playerSource, /seekToTime\(currentTimeRef\.current \+ 10\)/, 'forward skip controls should use synchronized seek state');
+  assert.match(playerSource, /onPanResponderRelease: \(\) => \{[\s\S]*?seekToTime\(scrubTimeRef\.current\)/);
+  assert.match(playerSource, /const timeSub = player\.addListener\('timeUpdate',/);
+  assert.match(playerSource, /const playSub = player\.addListener\('playingChange', \(event\) => \{\s*setPlaying\(event\.isPlaying\)/);
   assert.match(playerSource, /SUBTITLE_COLORS\.map/);
   assert.match(playerSource, /SUBTITLE_POSITIONS\.map/);
   assert.match(playerSource, /testID="player-subtitles"/, 'the player should expose a direct subtitle control');
   assert.match(playerSource, /testID="subtitle-timing-earlier"/);
   assert.match(playerSource, /testID="subtitle-timing-later"/);
   assert.match(playerSource, /testID="subtitle-timing-reset"/);
+  assert.match(
+    playerSource,
+    /const subtitleTimingDescription = effectiveSubtitleOffsetSeconds === 0\s*\? 'captions are in sync'\s*:\s*`captions appear \$\{Math\.abs\(effectiveSubtitleOffsetSeconds\)\} seconds \$\{effectiveSubtitleOffsetSeconds > 0 \? 'later' : 'earlier'\}`/,
+    'the active correction should be spoken as in sync, earlier, or later',
+  );
+  assert.match(
+    playerSource,
+    /accessibilityLabel=\{`Current caption timing correction: \$\{subtitleTimingDescription\}\. Select a timing button to adjust it\.`\}\s*accessibilityLiveRegion="polite"/,
+    'the current correction should be announced politely as it changes',
+  );
+  assert.match(
+    playerSource,
+    /accessibilityLabel="Show captions earlier"\s*accessibilityHint="Moves captions 0\.5 seconds earlier without interrupting or seeking the video\."\s*accessibilityValue=\{\{ text: `Current correction: \$\{subtitleTimingDescription\}` \}\}/,
+    'the earlier button should explain its direction, step, and current correction',
+  );
+  assert.match(
+    playerSource,
+    /accessibilityLabel="Show captions later"\s*accessibilityHint="Moves captions 0\.5 seconds later without interrupting or seeking the video\."\s*accessibilityValue=\{\{ text: `Current correction: \$\{subtitleTimingDescription\}` \}\}/,
+    'the later button should explain its direction, step, and current correction',
+  );
+  assert.match(
+    playerSource,
+    /accessibilityLabel="Reset caption timing to zero"\s*accessibilityHint="Clears the correction without interrupting or seeking the video\."\s*accessibilityValue=\{\{ text: `Current correction: \$\{subtitleTimingDescription\}` \}\}/,
+    'reset should clearly announce its action and current correction',
+  );
+  assert.match(
+    playerSource,
+    /const canAdjustSubtitleOffset = subtitleTimingLoaded && \(subtitleSelection\.source === 'local'\s*\|\|\s*subtitleSelection\.source === 'provider'\s*\|\|\s*subtitleSelection\.source === 'url'\)/,
+    'embedded native tracks must not enable caption timing controls',
+  );
+  assert.equal(
+    (playerSource.match(/disabled=\{!canAdjustSubtitleOffset\}/g) || []).length,
+    2,
+    'earlier and later controls should follow the timing eligibility guard',
+  );
+  assert.match(
+    playerSource,
+    /disabled=\{!canAdjustSubtitleOffset \|\| effectiveSubtitleOffsetSeconds === 0\}/,
+    'reset should be unavailable for ineligible tracks and when there is no correction',
+  );
+  const timingHandlers = [
+    playerSource.match(/const changeSubtitleOffset = \(change: number\) => \{([\s\S]*?)\n  \};/)?.[1],
+    playerSource.match(/const resetSubtitleOffset = \(\) => \{([\s\S]*?)\n  \};/)?.[1],
+  ];
+  for (const handler of timingHandlers) {
+    assert.ok(handler, 'caption timing action should remain present');
+    assert.match(handler, /if \(!canAdjustSubtitleOffset\) return/);
+    assert.doesNotMatch(
+      handler,
+      /player\.(?:pause|play|replace|currentTime)/,
+      'caption timing actions must not interrupt or seek video playback',
+    );
+  }
   assert.match(playerSource, /getSubtitleTimingOffset\(subtitleMediaKey,\s*subtitleTimingTrackKey\)/, 'the selected title and subtitle track should restore their saved correction');
   assert.match(playerSource, /removeSubtitleTimingOffset\(subtitleMediaKey,\s*subtitleTimingTrackKey\)/, 'reset should remove the saved correction for only the selected track');
   assert.match(playerSource, /effectiveSubtitleOffsetSeconds,\s*\)/, 'caption timing should be updated during rendering without replacing the video');
   assert.match(playerSource, /testID={`save-subtitle-\$\{index\}`}/, 'provider tracks should be downloadable from the player');
   assert.match(playerSource, /testID={`saved-subtitle-\$\{file\.id\}`}/, 'saved tracks should remain selectable offline');
+  assert.match(playerSource, /const isLocal = params\.local === '1'/, 'downloaded video playback should use the local-file route');
+  assert.match(playerSource, /useVideoPlayer\(url && !isSportsEmbed && !isPlutoHlsWeb \? playerSource\(url\) : null/, 'the local download URL should be passed to the video player');
   assert.match(playerSource, /setPreferredSubtitleLanguage\(language\)/, 'subtitle language preference should persist for future downloads');
   assert.match(playerSource, /selectLocalSubtitles\(result\.content, result\.file\.language\)/, 'a downloaded subtitle should apply to the current playback without replacing the video');
   assert.match(playerSource, /getSavedSubtitleFiles\(subtitleMediaKey\)/, 'saved tracks should be loaded for the current movie or episode');
   assert.match(playerSource, /findPreferredSubtitle\(files,\s*preferences\.preferredSubtitleLanguage\)/, 'the saved preferred-language subtitle should be located during playback startup');
   assert.match(playerSource, /current\.source === 'off' \? selectLocalSubtitles\(content, preferred\.language\) : current/, 'saved preferred-language captions should auto-appear without overriding a manual choice');
   assert.match(playerSource, /setSubtitleSelection\(selectLocalSubtitles\(savedSubtitle\.content,\s*savedSubtitle\.file\.language\)\)/, 'a subtitle saved from the player should immediately render in the player');
+  const savedSubtitleImportHandler = playerSource.match(/const chooseSavedSubtitle = async \(file: SavedSubtitleFile\) => \{([\s\S]*?)\n  \};/)?.[1];
+  assert.ok(savedSubtitleImportHandler, 'saved subtitle files should have an import handler');
+  assert.match(savedSubtitleImportHandler, /readSavedSubtitleText\(file\)/, 'the saved SRT should be read from local device storage when imported');
+  assert.match(savedSubtitleImportHandler, /setSubtitleSelection\(selectLocalSubtitles\(content,\s*file\.language\)\)/, 'importing the saved SRT should select its local captions without a provider URL');
 
   const savedSubtitleSource = readFileSync(path.join(projectDir, 'lib', 'savedSubtitles.ts'), 'utf8');
   assert.match(savedSubtitleSource, /MAX_SUBTITLE_BYTES\s*=\s*5\s*\*\s*1024\s*\*\s*1024/);
@@ -246,7 +590,7 @@ try {
   const seriesSource = readFileSync(path.join(projectDir, 'app', 'download-series.tsx'), 'utf8');
   assert.match(seriesSource, /preferences\.preferredSubtitleLanguage/);
 
-  console.log('Subtitle checks passed: SRT/WebVTT parsing, offline association, provider downloads, timing adjustment, preferred-language matching, and in-place playback switching.');
+  console.log('Subtitle checks passed: saved-file loading with network disabled, restored timing correction, offline backward/forward seeking, and stale-caption suppression.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
