@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,6 +10,17 @@ const home = readFileSync(path.join(projectDir, 'app/(tabs)/index.tsx'), 'utf8')
 const anchors = readFileSync(path.join(projectDir, 'lib/FirstRunTourAnchors.ts'), 'utf8');
 const tabs = readFileSync(path.join(projectDir, 'app/(tabs)/_layout.tsx'), 'utf8');
 const preferences = readFileSync(path.join(projectDir, 'lib/UserPreferences.tsx'), 'utf8');
+
+for (const image of ['welcome-movies.jpg', 'welcome-sports.jpg', 'welcome-live-channels.jpg']) {
+  assert.ok(existsSync(path.join(projectDir, 'assets/images', image)), `${image} should be bundled with the Expo app`);
+  assert.ok(experience.includes(image), `${image} should be assigned to a welcome slide`);
+}
+assert.match(experience, /source=\{intro\.image\}/,
+  'each welcome slide should use its own provided image');
+assert.match(experience, /position: 'absolute', top: 0, left: 0, right: 0, bottom: 0/,
+  'welcome artwork should fill the screen behind its controls');
+assert.match(experience, /testID=\{isPermissionStep \? 'first-run-finish' : 'first-run-next'\}/,
+  'the next button should remain available over the full-screen welcome image');
 
 assert.match(experience, /const FLOW_LENGTH = INTRO_SCREENS\.length \+ 2;/,
   'the intro, genre selection, and optional notification step should all be counted');
