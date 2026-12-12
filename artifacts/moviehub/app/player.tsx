@@ -82,6 +82,7 @@ import { WebView } from 'react-native-webview';
 const speedSteps = [1, 1.25, 1.5, 1.75, 2];
 
 type PlayerRouteSource = { id: string; title: string; url: string; playback?: 'hls' | 'embed' };
+type PlayerSettingsCategory = 'main' | 'quality' | 'language' | 'speed' | 'display' | 'info';
 
 function SportsEmbed({
   url,
@@ -275,6 +276,7 @@ export default function Player() {
   const [downloadStarted, setDownloadStarted] = useState<DownloadStartedSummary | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsCategory, setSettingsCategory] = useState<PlayerSettingsCategory>('main');
   const [controlsLocked, setControlsLocked] = useState(false);
   const [selectedQuality, setSelectedQuality] = useState(String(params.quality || ''));
   const [subtitleSelection, setSubtitleSelection] = useState<SubtitleSelection>(() => {
@@ -1378,6 +1380,11 @@ export default function Player() {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     if (playing) hideTimer.current = setTimeout(() => setControlsVisible(false), 3500);
   };
+  const openSettings = (category: PlayerSettingsCategory = 'main') => {
+    setSettingsCategory(category);
+    setSettingsOpen(true);
+    revealControls();
+  };
   const showPlayerHelp = () => {
     setPlayerNotice('Tap once to show controls. Double-tap either side to skip 10 seconds.');
     revealControls();
@@ -1740,7 +1747,7 @@ export default function Player() {
                 <Text style={styles.headerActionLabel}>Help</Text>
               </Pressable>
               <Pressable
-                onPress={() => { setSettingsOpen(true); revealControls(); }}
+                onPress={() => openSettings()}
                 accessibilityRole="button"
                 accessibilityLabel="Open playback settings"
                 testID="player-settings"
@@ -1756,6 +1763,8 @@ export default function Player() {
             <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(150)} style={[
               styles.settingsPanel,
               isLandscape && styles.settingsPanelLandscape,
+              settingsCategory === 'main' && styles.settingsPanelMenu,
+              isLandscape && settingsCategory === 'main' && styles.settingsPanelLandscapeMenu,
               !isLandscape && {
                 maxHeight: Math.min(viewportHeight * 0.78, 650),
                 bottom: -Math.max(0, (viewportHeight - portraitStageHeight) * 0.42),
@@ -1764,14 +1773,65 @@ export default function Player() {
               <BlurView intensity={48} tint="dark" style={StyleSheet.absoluteFill} pointerEvents="none" />
               <View style={styles.settingsHeader}>
                 <View>
-                  <Text style={styles.settingsTitle}>Playback settings</Text>
-                  <Text style={styles.settingsSubtitle}>Choose how this video plays</Text>
+                  <Text style={styles.settingsTitle}>
+                    {settingsCategory === 'main' ? 'Settings' : settingsCategory === 'quality' ? 'Quality' : settingsCategory === 'language' ? 'Language' : settingsCategory === 'speed' ? 'Playback speed' : settingsCategory === 'display' ? 'Display' : 'More'}
+                  </Text>
+                  <Text style={styles.settingsSubtitle}>
+                    {settingsCategory === 'main' ? 'Choose what to adjust' : 'Changes apply to this playback'}
+                  </Text>
                 </View>
-                <Pressable onPress={() => setSettingsOpen(false)} accessibilityLabel="Close playback settings" style={styles.settingsClose}>
-                  <Ionicons name="close" size={17} color="#fff" />
+                <Pressable
+                  onPress={() => settingsCategory === 'main' ? setSettingsOpen(false) : setSettingsCategory('main')}
+                  accessibilityRole="button"
+                  accessibilityLabel={settingsCategory === 'main' ? 'Close playback settings' : 'Back to playback settings'}
+                  style={styles.settingsClose}
+                >
+                  <Ionicons name={settingsCategory === 'main' ? 'close' : 'chevron-back'} size={17} color="#fff" />
                 </Pressable>
               </View>
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.settingsContent}>
+                {settingsCategory === 'main' ? (
+                  <View style={styles.settingsMenuList}>
+                    <Pressable onPress={() => setSettingsCategory('quality')} accessibilityRole="button" accessibilityLabel="Quality settings" testID="player-settings-quality" style={styles.settingsMenuRow}>
+                      <View style={styles.settingsMenuCopy}>
+                        <Text style={styles.settingOptionLabel}>Quality</Text>
+                        <Text style={styles.settingsHint}>{selectedQuality ? `${selectedQuality.replace(/p$/i, '')}p` : isLive ? 'Live stream' : 'Automatic'}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={17} color="rgba(255,255,255,.58)" />
+                    </Pressable>
+                    <Pressable onPress={() => setSettingsCategory('language')} accessibilityRole="button" accessibilityLabel="Audio and subtitle settings" testID="player-settings-language" style={styles.settingsMenuRow}>
+                      <View style={styles.settingsMenuCopy}>
+                        <Text style={styles.settingOptionLabel}>Language</Text>
+                        <Text numberOfLines={1} style={styles.settingsHint}>{subtitleLanguage || 'Audio and subtitles'}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={17} color="rgba(255,255,255,.58)" />
+                    </Pressable>
+                    <Pressable onPress={() => setSettingsCategory('speed')} accessibilityRole="button" accessibilityLabel="Playback speed settings" testID="player-settings-speed" style={styles.settingsMenuRow}>
+                      <View style={styles.settingsMenuCopy}>
+                        <Text style={styles.settingOptionLabel}>Speed</Text>
+                        <Text style={styles.settingsHint}>{speed === 1 ? 'Normal' : `${speed}×`}</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={17} color="rgba(255,255,255,.58)" />
+                    </Pressable>
+                    <Pressable onPress={() => setSettingsCategory('display')} accessibilityRole="button" accessibilityLabel="Display settings" testID="player-settings-display" style={styles.settingsMenuRow}>
+                      <View style={styles.settingsMenuCopy}>
+                        <Text style={styles.settingOptionLabel}>Display</Text>
+                        <Text style={styles.settingsHint}>{videoFit === 'contain' ? 'Fit to frame' : 'Fill screen'} · captions</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={17} color="rgba(255,255,255,.58)" />
+                    </Pressable>
+                    <Pressable onPress={() => setSettingsCategory('info')} accessibilityRole="button" accessibilityLabel="More playback settings" testID="player-settings-info" style={styles.settingsMenuRow}>
+                      <View style={styles.settingsMenuCopy}>
+                        <Text style={styles.settingOptionLabel}>More</Text>
+                        <Text style={styles.settingsHint}>Video details and floating player</Text>
+                      </View>
+                      <Ionicons name="chevron-forward" size={17} color="rgba(255,255,255,.58)" />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <>
+                {settingsCategory === 'quality' ? (
+                  <>
                 {routeSources.length > 1 ? (
                   <>
                     <Text style={styles.settingSection}>STREAM SOURCE</Text>
@@ -1810,7 +1870,11 @@ export default function Player() {
                 ) : (
                   <Text style={styles.settingsHint}>{sourceQuery.isFetching ? 'Checking available streams…' : 'No alternate quality options for this source.'}</Text>
                 )}
+                  </>
+                ) : null}
 
+                {settingsCategory === 'speed' ? (
+                  <>
                 <Text style={styles.settingSection}>PLAYBACK SPEED</Text>
                 <View style={styles.choiceWrap}>
                   {speedSteps.map((step) => (
@@ -1819,7 +1883,11 @@ export default function Player() {
                     </Pressable>
                   ))}
                 </View>
+                  </>
+                ) : null}
 
+                {settingsCategory === 'language' ? (
+                  <>
                 <Text style={styles.settingSection}>AUDIO</Text>
                 <Pressable onPress={() => chooseAudio()} style={styles.settingOption}>
                   <Text style={styles.settingOptionLabel}>Auto / source default</Text>
@@ -1961,6 +2029,29 @@ export default function Player() {
                 </View>
                 <Text style={styles.settingsHint}>SRT and WebVTT files are supported.</Text>
                 {!!subtitleLoadError ? <Text style={styles.subtitleError}>{subtitleLoadError}</Text> : null}
+                  </>
+                ) : null}
+
+                {settingsCategory === 'display' ? (
+                  <>
+                <Text style={styles.settingSection}>VIDEO FIT</Text>
+                <View style={styles.choiceWrap}>
+                  {(['contain', 'cover'] as const).map((fit) => (
+                    <Pressable
+                      key={fit}
+                      onPress={() => setVideoFit(fit)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: videoFit === fit }}
+                      accessibilityLabel={fit === 'contain' ? 'Fit full video frame' : 'Fill screen and crop video'}
+                      testID={`player-video-fit-${fit}`}
+                      style={[styles.choicePill, videoFit === fit && styles.choicePillActive]}
+                    >
+                      <Text style={[styles.choiceLabel, videoFit === fit && styles.choiceLabelActive]}>
+                        {fit === 'contain' ? 'Fit' : 'Fill'}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
 
                 <Text style={styles.settingSection}>SUBTITLE STYLE</Text>
                 <Text style={styles.settingsHint}>Style controls apply to imported and URL captions. Embedded tracks use native formatting.</Text>
@@ -2107,7 +2198,11 @@ export default function Player() {
                   </Pressable>
                 </View>
                 <Text style={styles.settingsHint}>This player safely supports up to 100%. It cannot amplify audio to 200%; use your device volume buttons for more control.</Text>
+                  </>
+                ) : null}
 
+                {settingsCategory === 'info' ? (
+                  <>
                 <Text style={styles.settingSection}>VIDEO INFORMATION</Text>
                 <View style={styles.infoRow}><Text style={styles.infoLabel}>Status</Text><Text style={styles.infoValue}>{playerStatus === 'readyToPlay' ? 'Ready' : playerStatus}</Text></View>
                 <View style={styles.infoRow}><Text style={styles.infoLabel}>Resolution</Text><Text numberOfLines={1} style={styles.infoValue}>{videoDimensions}</Text></View>
@@ -2123,6 +2218,10 @@ export default function Player() {
                   </Pressable>
                 ) : (
                   <Text style={styles.settingsHint}>Picture-in-picture is not supported on this device.</Text>
+                )}
+                  </>
+                ) : null}
+                  </>
                 )}
               </ScrollView>
             </Animated.View>
@@ -2264,7 +2363,7 @@ export default function Player() {
                   <Ionicons name={videoFit === 'contain' ? 'scan-outline' : 'contract-outline'} size={isLandscape ? 18 : 16} color="#fff" />
                   <Text style={styles.actionButtonLabel}>Fit</Text>
                 </Pressable>
-                <Pressable onPress={() => { setSettingsOpen(true); revealControls(); }} accessibilityRole="button" accessibilityLabel="Open audio and subtitle options" testID="player-subtitles" style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}>
+                <Pressable onPress={() => openSettings('language')} accessibilityRole="button" accessibilityLabel="Open audio and subtitle options" testID="player-subtitles" style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}>
                   <Ionicons name="chatbox-ellipses-outline" size={isLandscape ? 18 : 16} color="#fff" />
                   <Text style={styles.actionButtonLabel}>{isLandscape ? 'Language' : 'Subs'}</Text>
                 </Pressable>
@@ -2284,14 +2383,14 @@ export default function Player() {
                   <Text style={styles.actionButtonLabel}>Lock</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => void (landscapeLocked ? restorePlayerOrientation() : rotateToLandscape())}
+                  onPress={() => void (isLandscape ? restorePlayerOrientation() : rotateToLandscape())}
                   accessibilityRole="button"
-                  accessibilityLabel={landscapeLocked ? 'Exit fullscreen' : 'Rotate to fullscreen'}
+                  accessibilityLabel={isLandscape ? 'Return to mini player' : 'Open fullscreen player'}
                   testID="player-custom-fullscreen"
                   style={({ pressed }) => [styles.actionButton, !isLandscape && styles.actionButtonPortrait, pressed && styles.pressed]}
                 >
-                  <Ionicons name={landscapeLocked ? 'contract-outline' : 'phone-portrait-outline'} size={isLandscape ? 18 : 16} color="#fff" />
-                  <Text style={styles.actionButtonLabel}>{landscapeLocked ? 'Exit' : 'Rotate'}</Text>
+                  <Ionicons name={isLandscape ? 'contract-outline' : 'expand-outline'} size={isLandscape ? 18 : 16} color="#fff" />
+                  <Text style={styles.actionButtonLabel}>{isLandscape ? 'Mini' : 'Fullscreen'}</Text>
                 </Pressable>
               </View>
             </View>
@@ -2424,11 +2523,16 @@ const styles = StyleSheet.create({
   qualityBadgeText: { color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 10, letterSpacing: .8 },
   settingsPanel: { position: 'absolute', alignSelf: 'center', right: '4%', bottom: 122, width: '92%', maxWidth: 440, maxHeight: '70%', overflow: 'hidden', borderRadius: 26, backgroundColor: 'rgba(19,21,25,.78)', borderWidth: 1, borderColor: 'rgba(255,255,255,.3)', zIndex: 9, shadowColor: '#000', shadowOpacity: .52, shadowRadius: 28, shadowOffset: { width: 0, height: 12 }, elevation: 18 },
   settingsPanelLandscape: { right: 18, bottom: 88, width: 356, maxHeight: '78%' },
+  settingsPanelMenu: { maxWidth: 330, borderRadius: 20 },
+  settingsPanelLandscapeMenu: { width: 242, maxHeight: '80%' },
   settingsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 19, paddingTop: 18, paddingBottom: 15, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,.15)', backgroundColor: 'rgba(255,255,255,.065)' },
   settingsTitle: { color: '#fff', fontFamily: 'Outfit_700Bold', fontSize: 15 },
   settingsSubtitle: { color: 'rgba(255,255,255,.58)', fontFamily: 'Outfit_400Regular', fontSize: 10, marginTop: 3 },
   settingsClose: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,.13)', borderWidth: 1, borderColor: 'rgba(255,255,255,.16)', alignItems: 'center', justifyContent: 'center' },
   settingsContent: { paddingHorizontal: 17, paddingTop: 7, paddingBottom: 20 },
+  settingsMenuList: { gap: 2 },
+  settingsMenuRow: { minHeight: 53, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 11, borderRadius: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(255,255,255,.1)' },
+  settingsMenuCopy: { flex: 1, minWidth: 0, gap: 2 },
   settingSection: { color: 'rgba(244,224,204,.76)', fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1.45, marginTop: 18, marginBottom: 10 },
   choiceWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   choicePill: { minHeight: 40, paddingHorizontal: 14, borderRadius: 20, borderWidth: 1, borderColor: 'rgba(255,255,255,.18)', backgroundColor: 'rgba(255,255,255,.075)', alignItems: 'center', justifyContent: 'center' },
