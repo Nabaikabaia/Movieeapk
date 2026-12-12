@@ -9,16 +9,21 @@ export const SUPABASE_PUBLISHABLE_KEY = env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
 
 export const NABEES_URL = 'https://spcytnumhpqpiwfwhycx.supabase.co/functions/v1/rapid-function';
 export const SUGGEST_URL = 'https://mumubmrvkqcgzidqubcc.supabase.co/functions/v1/movies/search-suggest';
-export const MOVIEBOX_WEB_ORIGIN = 'https://netnaija.film';
-// Keep this ordered: the first server is primary and later entries are fallbacks.
-// Append additional MovieBox source servers here when they become available.
+export const MOVIEBOX_WEB_ORIGIN = 'https://moviebox.ph';
+export const MOVIEBOX_BFF_BASE_URL = 'https://h5-api.aoneroom.com/wefeed-h5api-bff';
+export const MOVIEBOX_BFF_HOST = 'moviebox.ph';
+// These services are a last resort after MovieBox reports a regional restriction
+// or returns no playable stream. Keep the requested order: API2, then API1.
 export const MOVIEBOX_STREAM_SOURCE_ENDPOINTS = [
-  'https://movieapi1.nabeestech.com/moviebox/sources',
   'https://movieapi2.nabeestech.com/moviebox/sources',
+  'https://movieapi1.nabeestech.com/moviebox/sources',
 ] as const;
-export const MOVIEBOX_SUBTITLES_API = 'https://movieapi.freesrv.com/moviebox/subtitles';
+export const MOVIEBOX_SUBTITLES_ENDPOINTS = [
+  'https://movieapi2.nabeestech.com/moviebox/subtitles',
+  'https://movieapi1.nabeestech.com/moviebox/subtitles',
+] as const;
 export const MOVIEBOX_STREAM_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+  'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
   Accept: 'video/mp4,*/*;q=0.8',
   'Accept-Language': 'en-GB,en-US;q=0.9,en;q=0.8',
   Origin: MOVIEBOX_WEB_ORIGIN,

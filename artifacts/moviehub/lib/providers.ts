@@ -1,6 +1,10 @@
 import {
+  MOVIEBOX_BFF_BASE_URL,
+  MOVIEBOX_BFF_HOST,
+  MOVIEBOX_STREAM_HEADERS,
   MOVIEBOX_STREAM_SOURCE_ENDPOINTS,
-  MOVIEBOX_SUBTITLES_API,
+  MOVIEBOX_SUBTITLES_ENDPOINTS,
+  MOVIEBOX_WEB_ORIGIN,
   PLUTO_API_BASES,
   SUPABASE_PUBLISHABLE_KEY,
   SUPABASE_URL,
@@ -93,6 +97,7 @@ export type Stream = {
   audioTracks: AudioOption[];
   subtitles: { language: string; code: string; url: string }[];
   headers?: Record<string, string>;
+  sourceKind?: 'moviebox' | 'fallback';
 };
 const safe = async (url: string, init?: RequestInit, timeout = 16000) => {
   const controller = new AbortController();
@@ -241,64 +246,205 @@ function formatMovieboxSize(bytes: number): string {
   return `${bytes} B`;
 }
 
-export async function getStreams(movie: Movie, season = 0, episode = 0): Promise<Stream[]> {
-  const params = new URLSearchParams({
+type MovieboxResponse = { ok: boolean; status: number; data: any; headers: Headers };
+
+let guestToken = '';
+let guestTokenExpiresAt = 0;
+let guestTokenRequest: Promise<string> | null = null;
+
+function getDeviceTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+function readMovieboxToken(response: MovieboxResponse): string {
+  try {
+    const token = JSON.parse(response.headers.get('x-user') || '{}')?.token;
+    if (typeof token === 'string' && token) return token;
+  } catch {
+    // Continue to the cookie-based token.
+  }
+  return (response.headers.get('set-cookie') || '').match(/(?:^|[,;]\s*)token=([^;,\s]+)/i)?.[1] || '';
+}
+
+async function requestMoviebox(
+  path: string,
+  params: Record<string, string>,
+  token = '',
+): Promise<MovieboxResponse> {
+  const url = new URL(`${MOVIEBOX_BFF_BASE_URL.replace(/\/+$/, '')}/${path.replace(/^\/+/, '')}`);
+  Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
+  url.searchParams.set('host', MOVIEBOX_BFF_HOST);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    'User-Agent': MOVIEBOX_STREAM_HEADERS['User-Agent'],
+    Origin: MOVIEBOX_WEB_ORIGIN,
+    Referer: `${MOVIEBOX_WEB_ORIGIN}/`,
+    'X-Request-Lang': 'en',
+    'X-Client-Info': JSON.stringify({ timezone: getDeviceTimezone() }),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers.Cookie = `token=${token}`;
+  }
+
+  try {
+    const response = await fetch(url.toString(), { headers, signal: controller.signal });
+    let data: any = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    return { ok: response.ok, status: response.status, data, headers: response.headers };
+  } catch (error) {
+    throw new Error(userSafeErrorMessage(
+      error,
+      'Could not reach MovieBox. Check your internet connection and try again.',
+    ));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ensureMovieboxGuestToken(): Promise<string> {
+  if (guestToken && Date.now() < guestTokenExpiresAt) return guestToken;
+  if (guestTokenRequest) return guestTokenRequest;
+  guestTokenRequest = (async () => {
+    try {
+      const response = await requestMoviebox('/home', {}, '');
+      const token = readMovieboxToken(response);
+      if (response.ok && token) {
+        guestToken = token;
+        guestTokenExpiresAt = Date.now() + 30 * 60_000;
+      }
+      return token;
+    } catch {
+      // The BFF allows public playback requests without a guest token.
+      return '';
+    } finally {
+      guestTokenRequest = null;
+    }
+  })();
+  return guestTokenRequest;
+}
+
+function isMovieboxAuthFailure(status: number, payload: any): boolean {
+  const description = [payload?.message, payload?.reason, payload?.error].filter(Boolean).join(' ');
+  return status === 401 || /\b(unauthori[sz]ed|authentication required|invalid token|expired token|token expired|jwt expired)\b/i.test(description);
+}
+
+async function requestMovieboxWithTokenRefresh(
+  path: string,
+  params: Record<string, string>,
+): Promise<MovieboxResponse> {
+  let token = await ensureMovieboxGuestToken();
+  let response = await requestMoviebox(path, params, token);
+  if (!isMovieboxAuthFailure(response.status, movieboxPayload(response))) return response;
+
+  guestToken = '';
+  guestTokenExpiresAt = 0;
+  token = await ensureMovieboxGuestToken();
+  response = await requestMoviebox(path, params, token);
+  return response;
+}
+
+function movieboxPayload(response: MovieboxResponse): any {
+  return response.data?.data ?? response.data ?? {};
+}
+
+function isMovieboxRegionalRestriction(status: number, payload: any): boolean {
+  const description = [
+    payload?.message,
+    payload?.reason,
+    payload?.error,
+    payload?.code,
+    payload?.limitedCode,
+  ].filter(Boolean).join(' ');
+  return status === 451
+    || /\b(region|regional|geo(?:graphic)?|territor(?:y|ies)|country|location)\b.{0,50}\b(block(?:ed|ing)?|restrict(?:ed|ion)?|unavailable|unsupported|not available|not supported)\b/i.test(description)
+    || /\b(block(?:ed|ing)?|restrict(?:ed|ion)?|unavailable|unsupported|not available|not supported)\b.{0,50}\b(region|regional|geo(?:graphic)?|territor(?:y|ies)|country|location)\b/i.test(description);
+}
+
+function normalizeMovieboxCaptions(input: any): Stream['subtitles'] {
+  const payload = input?.data ?? input;
+  const captions = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.subtitles)
+      ? payload.subtitles
+      : Array.isArray(payload?.captions)
+        ? payload.captions
+        : Array.isArray(payload?.captionList)
+          ? payload.captionList
+          : [];
+  return captions.map((caption: any) => ({
+    language: String(caption?.language_name || caption?.languageName || caption?.lanName || caption?.language || caption?.lang || caption?.lan || caption?.label || 'Subtitle'),
+    code: String(caption?.languageCode || caption?.language || caption?.lang || caption?.lan || caption?.code || ''),
+    url: String(caption?.url || caption?.subtitleUrl || caption?.downloadUrl || caption?.file || caption?.src || ''),
+  })).filter((caption: Stream['subtitles'][number]) => /^https:\/\//i.test(caption.url));
+}
+
+function normalizeMovieboxStreams(
+  input: any,
+  movie: Movie,
+  season: number,
+  episode: number,
+  sourceKind: Stream['sourceKind'],
+): Stream[] {
+  const payload = input?.data ?? input;
+  const entries: Array<{ value: any; format: string }> = [
+    ...(Array.isArray(payload?.streams) ? payload.streams.map((value: any) => ({ value, format: 'MP4' })) : []),
+    ...(Array.isArray(payload?.hls) ? payload.hls.map((value: any) => ({ value, format: 'HLS' })) : []),
+    ...(Array.isArray(payload?.dash) ? payload.dash.map((value: any) => ({ value, format: 'DASH' })) : []),
+  ];
+  return entries.map(({ value: rawValue, format }, index) => {
+    const value = typeof rawValue === 'string' ? { url: rawValue } : rawValue || {};
+    const url = String(value.url || value.playUrl || value.streamUrl || value.downloadUrl || value.src || '');
+    const rawSize = Number.parseInt(String(value.size_bytes ?? value.size ?? ''), 10);
+    const sizeMb = Number(value.size_mb);
+    const rawQuality = String(value.resolution || value.resolutions || value.quality || value.label || '480');
+    return {
+      id: String(value.id || value.streamId || `${movie.subjectId}-${season}-${episode}-${format}-${index}`),
+      url,
+      proxyUrl: url,
+      downloadUrl: String(value.downloadUrl || value.url || value.playUrl || value.streamUrl || ''),
+      quality: rawQuality.replace(/[^\d]/g, '') || rawQuality,
+      size: String(value.size || (rawSize > 0
+        ? formatMovieboxSize(rawSize)
+        : sizeMb > 0
+          ? `${sizeMb} MB`
+          : '—')),
+      format: String(value.format || format),
+      audioTracks: Array.isArray(value.audioTracks) ? value.audioTracks : [],
+      subtitles: normalizeMovieboxCaptions(value.subtitles),
+      headers: MOVIEBOX_STREAM_HEADERS,
+      sourceKind,
+    } as Stream;
+  }).filter((stream) => /^https:\/\//i.test(stream.url));
+}
+
+function fallbackSourceParams(movie: Movie, season: number, episode: number): string {
+  return new URLSearchParams({
     subjectId: String(movie.subjectId),
     detailPath: String(movie.detailPath || ''),
     season: String(season),
     episode: String(episode),
   }).toString();
-  let receivedResponse = false;
-
-  for (const endpoint of MOVIEBOX_STREAM_SOURCE_ENDPOINTS) {
-    try {
-      const payload = await safe(`${endpoint}?${params}`, undefined, 12_000);
-      receivedResponse = true;
-      const raw = Array.isArray(payload?.streams)
-        ? payload.streams
-        : Array.isArray(payload?.data?.streams)
-          ? payload.data.streams
-          : [];
-      const streams = raw.map((x: any, i: number) => {
-        const url = String(x.playUrl || x.url || x.downloadUrl || '');
-        const rawSize = Number.parseInt(String(x.size_bytes ?? x.size ?? ''), 10);
-        const sizeMb = Number(x.size_mb);
-        const rawQuality = String(x.resolutions || x.quality || '480');
-        const rawSubtitles = Array.isArray(x.subtitles) ? x.subtitles : [];
-        const quality = rawQuality.replace(/[^\d]/g, '') || rawQuality;
-        return {
-          id: String(x.id || `${movie.subjectId}-${season}-${episode}-stream-${i}`),
-          url,
-          proxyUrl: String(x.playUrl || x.url || ''),
-          downloadUrl: String(x.downloadUrl || x.playUrl || x.url || ''),
-          quality,
-          size: String(x.size || (rawSize > 0
-            ? formatMovieboxSize(rawSize)
-            : sizeMb > 0
-              ? `${sizeMb} MB`
-              : '—')),
-          format: x.format || 'MP4',
-          audioTracks: [],
-          subtitles: rawSubtitles
-            .filter((subtitle: any) => subtitle.url || subtitle.file || subtitle.src)
-            .map((subtitle: any) => ({
-              language: String(subtitle.language_name || subtitle.lanName || subtitle.language || subtitle.lan || subtitle.label || 'Subtitle'),
-              code: String(subtitle.language || subtitle.lan || subtitle.code || ''),
-              url: String(subtitle.url || subtitle.file || subtitle.src || ''),
-            })),
-        } as Stream;
-      }).filter((stream: Stream) => /^https?:\/\//i.test(stream.url));
-
-      if (streams.length) return streams;
-    } catch {
-      // Try the next configured server without exposing endpoint details to the UI.
-    }
-  }
-
-  if (receivedResponse) return [];
-  throw new Error('Could not load playback sources. Check your internet connection and try again.');
 }
-export async function getSubtitles(movie: Movie, stream: Stream, season = 0, episode = 0): Promise<Stream['subtitles']> {
+
+async function getFallbackSubtitles(
+  movie: Movie,
+  stream: Stream,
+  season: number,
+  episode: number,
+): Promise<Stream['subtitles']> {
   const params = new URLSearchParams({
     format: String(stream.format || 'MP4'),
     streamId: String(stream.id),
@@ -307,19 +453,76 @@ export async function getSubtitles(movie: Movie, stream: Stream, season = 0, epi
     season: String(season),
     episode: String(episode),
   });
+  for (const endpoint of MOVIEBOX_SUBTITLES_ENDPOINTS) {
+    try {
+      const payload = await safe(`${endpoint}?${params}`, undefined, 20_000);
+      const captions = normalizeMovieboxCaptions(payload?.subtitles || payload?.data?.subtitles || []);
+      if (captions.length) return captions;
+    } catch {
+      // Try API1 only if API2 fails or has no usable captions.
+    }
+  }
+  return [];
+}
+
+export async function getStreams(movie: Movie, season = 0, episode = 0): Promise<Stream[]> {
+  const primary = await requestMovieboxWithTokenRefresh('/subject/play', {
+    subjectId: String(movie.subjectId),
+    se: String(season),
+    ep: String(episode),
+  });
+  const primaryData = movieboxPayload(primary);
+  const directStreams = normalizeMovieboxStreams(primaryData, movie, season, episode, 'moviebox');
+  if (directStreams.length) return directStreams;
+
+  const regional = isMovieboxRegionalRestriction(primary.status, primaryData);
+  if (!primary.ok && !regional) {
+    throw new Error(userSafeErrorMessage(
+      primaryData?.message || primaryData?.reason || primaryData?.error,
+      'Could not load playback sources. Check your connection and try again.',
+    ));
+  }
+  const shouldUseFallback = regional || primaryData?.hasResource === false || directStreams.length === 0;
+  if (!shouldUseFallback) return [];
+
+  let receivedFallbackResponse = false;
+  const params = fallbackSourceParams(movie, season, episode);
+  for (const endpoint of MOVIEBOX_STREAM_SOURCE_ENDPOINTS) {
+    try {
+      const payload = await safe(`${endpoint}?${params}`, undefined, 12_000);
+      receivedFallbackResponse = true;
+      const streams = normalizeMovieboxStreams(payload, movie, season, episode, 'fallback');
+      if (streams.length) return streams;
+    } catch {
+      // API2 is first; continue to API1 only when it fails or has no usable streams.
+    }
+  }
+  if (receivedFallbackResponse) {
+    throw new Error('No playable stream is available for this title in your region right now.');
+  }
+  throw new Error('Could not load playback sources. Check your internet connection and try again.');
+}
+
+export async function getSubtitles(movie: Movie, stream: Stream, season = 0, episode = 0): Promise<Stream['subtitles']> {
+  if (stream.sourceKind === 'fallback') {
+    return getFallbackSubtitles(movie, stream, season, episode);
+  }
+
   try {
-    const payload = await safe(`${MOVIEBOX_SUBTITLES_API}?${params}`, undefined, 20_000);
-    const captions = Array.isArray(payload.subtitles) ? payload.subtitles : [];
-    return captions
-      .filter((caption: any) => caption.url || caption.downloadUrl)
-      .map((caption: any) => ({
-        language: String(caption.language_name || caption.language || 'Subtitle'),
-        code: String(caption.language || caption.code || ''),
-        url: String(caption.url || caption.downloadUrl),
-      }));
+    const primary = await requestMovieboxWithTokenRefresh('/subject/caption', {
+      subjectId: String(movie.subjectId),
+      se: String(season),
+      ep: String(episode),
+      streamId: String(stream.id),
+    });
+    const primaryData = movieboxPayload(primary);
+    const captions = normalizeMovieboxCaptions(primaryData);
+    if (captions.length) return captions;
+    if (!isMovieboxRegionalRestriction(primary.status, primaryData)) return [];
   } catch {
     return [];
   }
+  return getFallbackSubtitles(movie, stream, season, episode);
 }
 function isFlagged(value: unknown): boolean {
   return value === true || value === 1 || value === '1' || value === 'true';
