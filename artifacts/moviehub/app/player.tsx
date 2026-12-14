@@ -25,11 +25,12 @@ import { useKeepAwake } from 'expo-keep-awake';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import * as Brightness from 'expo-brightness';
 import * as ScreenOrientation from 'expo-screen-orientation';
+import * as Network from 'expo-network';
 import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import * as WebBrowser from 'expo-web-browser';
 import { useColors } from '@/hooks/useColors';
-import { getPluto, getStreams, getSubtitles, Movie, verifyPluto } from '@/lib/providers';
+import { getPluto, getStreams, getSubtitles, Movie, verifyPluto, type Stream } from '@/lib/providers';
 import { getPlutoChannelKey, getPlutoPlaybackTarget } from '@/lib/plutoChannelFavorites';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { shouldShowBufferingIndicator } from '@/lib/playerBuffering';
@@ -48,7 +49,6 @@ import {
   CaptionCue,
   selectLocalSubtitles,
   selectNativeSubtitles,
-  selectProviderSubtitles,
   selectSubtitlesOff,
   selectUrlSubtitles,
   SubtitlePosition,
@@ -285,6 +285,9 @@ export default function Player() {
       ? selectUrlSubtitles(initialSubtitleUrl, String(params.subtitleLanguage || ''))
       : selectSubtitlesOff();
   });
+  const [fetchedSubtitleTracks, setFetchedSubtitleTracks] = useState<Stream['subtitles']>([]);
+  const [subtitleTracksLoading, setSubtitleTracksLoading] = useState(false);
+  const [subtitleTracksError, setSubtitleTracksError] = useState('');
   const [nativeSubtitleTracks, setNativeSubtitleTracks] = useState<any[]>([]);
   const [subtitleLoadError, setSubtitleLoadError] = useState('');
   const [subtitleTimingError, setSubtitleTimingError] = useState('');
@@ -333,6 +336,7 @@ export default function Player() {
   const lastSurfaceTap = useRef<{ at: number; zone: 'left' | 'center' | 'right' } | null>(null);
   const lastSurfaceGestureEnd = useRef(0);
   const videoViewRef = useRef<VideoView>(null);
+  const subtitleFetchRequestIdRef = useRef(0);
   const activeUrlRef = useRef(url);
   const routeSourcesRef = useRef(routeSources);
   const triedSourcesRef = useRef(new Set<string>());
@@ -1032,8 +1036,19 @@ export default function Player() {
   }, []);
 
   const subtitleOptions = [...new Map(
-    (sourceQuery.data || []).flatMap((stream) => stream.subtitles || []).map((subtitle) => [subtitle.url, subtitle]),
+    [
+      ...(sourceQuery.data || []).flatMap((stream) => stream.subtitles || []),
+      ...(fetchedSubtitleTracks || []),
+    ]
+      .filter((subtitle) => !!subtitle.url)
+      .map((subtitle) => [subtitle.url, subtitle]),
   ).values()];
+  useEffect(() => {
+    subtitleFetchRequestIdRef.current += 1;
+    setFetchedSubtitleTracks([]);
+    setSubtitleTracksError('');
+    setSubtitleTracksLoading(false);
+  }, [subtitleMediaKey]);
   useEffect(() => {
     let active = true;
     setSavedSubtitleFiles([]);
@@ -1165,14 +1180,6 @@ export default function Player() {
     revealControls();
   };
 
-  const chooseSubtitle = (nextUrl: string, language: string) => {
-    player.subtitleTrack = null;
-    setSubtitleSelection(selectProviderSubtitles(nextUrl, language));
-    setSubtitleLoadError('');
-    setSettingsOpen(false);
-    revealControls();
-  };
-
   const changeSubtitleOffset = (change: number) => {
     if (!canAdjustSubtitleOffset) return;
     const next = adjustSubtitleOffset(effectiveSubtitleOffsetSeconds, change);
@@ -1199,6 +1206,13 @@ export default function Player() {
     setSubtitleLoading(true);
     setSubtitleLoadError('');
     try {
+      const network = await Network.getNetworkStateAsync().catch(() => null);
+      if (network?.isConnected === false || network?.isInternetReachable === false) {
+        const offlineMessage = 'You’re offline. Connect to the internet and try again to download subtitles.';
+        setSubtitleLoadError(offlineMessage);
+        setSubtitleTracksError(offlineMessage);
+        return;
+      }
       const result = await saveProviderSubtitle({
         mediaKey: subtitleMediaKey,
         mediaTitle: title,
@@ -1216,13 +1230,75 @@ export default function Player() {
       player.subtitleTrack = null;
       setSubtitleSelection(selectLocalSubtitles(result.content, result.file.language));
       setSubtitleLoadError('');
+      setSubtitleTracksError('');
       setSettingsOpen(false);
       revealControls();
-    } catch (error) {
-      setSubtitleLoadError(userSafeErrorMessage(error, 'The subtitle could not be saved. Check your connection and retry.'));
+    } catch {
+      const message = 'The subtitle could not be downloaded. Check your connection and try again.';
+      setSubtitleLoadError(message);
+      setSubtitleTracksError(message);
     } finally {
       setSubtitleLoading(false);
       setSavingSubtitleUrl('');
+    }
+  };
+
+  const fetchSubtitleTracks = async () => {
+    const requestId = ++subtitleFetchRequestIdRef.current;
+    setFetchedSubtitleTracks([]);
+    setSubtitleTracksLoading(true);
+    setSubtitleTracksError('');
+
+    try {
+      const network = await Network.getNetworkStateAsync().catch(() => null);
+      if (requestId !== subtitleFetchRequestIdRef.current) return;
+      if (network?.isConnected === false || network?.isInternetReachable === false) {
+        setSubtitleTracksError('You’re offline. Connect to the internet and try again to load subtitles.');
+        return;
+      }
+
+      const subjectId = String(params.id || activeDownload?.sourceSubjectId || activeDownload?.seriesKey || '');
+      if (!subjectId) {
+        setSubtitleTracksError('Subtitle details are unavailable for this video. Reopen it from its title page and try again.');
+        return;
+      }
+
+      let streams = sourceQuery.data || [];
+      if (!streams.length) {
+        const refreshed = await sourceQuery.refetch();
+        streams = refreshed.data || [];
+      }
+      if (requestId !== subtitleFetchRequestIdRef.current) return;
+
+      const stream = streams.find((item) => item.url === url)
+        || streams.find((item) => String(item.quality) === selectedQuality)
+        || streams[0];
+      if (!stream) {
+        setSubtitleTracksError('Could not find a playback source to check for subtitles. Try again in a moment.');
+        return;
+      }
+
+      const media: Movie = {
+        subjectId,
+        subjectType: Number(params.subjectType || (mediaKind === 'series' ? 2 : 1)),
+        title,
+        detailPath: String(params.detailPath || activeDownload?.sourceDetailPath || ''),
+      };
+      const tracks = await getSubtitles(
+        media,
+        stream,
+        Number(params.season || activeDownload?.season || 0),
+        Number(params.episode || activeDownload?.episode || 0),
+      );
+      if (requestId !== subtitleFetchRequestIdRef.current) return;
+      setFetchedSubtitleTracks(tracks || []);
+      if (!tracks?.length) setSubtitleTracksError('No subtitles were found for this movie or episode.');
+    } catch {
+      if (requestId === subtitleFetchRequestIdRef.current) {
+        setSubtitleTracksError('Subtitles could not be loaded. Check your connection and try again.');
+      }
+    } finally {
+      if (requestId === subtitleFetchRequestIdRef.current) setSubtitleTracksLoading(false);
     }
   };
 
@@ -1384,6 +1460,7 @@ export default function Player() {
     setSettingsCategory(category);
     setSettingsOpen(true);
     revealControls();
+    if (category === 'language') void fetchSubtitleTracks();
   };
   const showPlayerHelp = () => {
     setPlayerNotice('Tap once to show controls. Double-tap either side to skip 10 seconds.');
@@ -1799,7 +1876,7 @@ export default function Player() {
                       </View>
                       <Ionicons name="chevron-forward" size={17} color="rgba(255,255,255,.58)" />
                     </Pressable>
-                    <Pressable onPress={() => setSettingsCategory('language')} accessibilityRole="button" accessibilityLabel="Audio and subtitle settings" testID="player-settings-language" style={styles.settingsMenuRow}>
+                    <Pressable onPress={() => openSettings('language')} accessibilityRole="button" accessibilityLabel="Audio and subtitle settings" testID="player-settings-language" style={styles.settingsMenuRow}>
                       <View style={styles.settingsMenuCopy}>
                         <Text style={styles.settingOptionLabel}>Language</Text>
                         <Text numberOfLines={1} style={styles.settingsHint}>{subtitleLanguage || 'Audio and subtitles'}</Text>
@@ -1910,6 +1987,26 @@ export default function Player() {
                 {!audioTracks.length ? <Text style={styles.settingsHint}>Using the audio included with this stream.</Text> : null}
 
                 <Text style={styles.settingSection}>SUBTITLES</Text>
+                {subtitleTracksLoading ? (
+                  <View style={[styles.settingOption, { justifyContent: 'flex-start', gap: 8 }]}>
+                    <Ionicons name="reload" size={14} color={colors.primary} />
+                    <Text style={styles.settingsHint}>Searching for subtitles for this title…</Text>
+                  </View>
+                ) : null}
+                {!!subtitleTracksError ? (
+                  <Text style={styles.subtitleError} accessibilityLiveRegion="polite">{subtitleTracksError}</Text>
+                ) : null}
+                <Pressable
+                  onPress={() => void fetchSubtitleTracks()}
+                  disabled={subtitleTracksLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh available subtitles"
+                  testID="subtitle-retry"
+                  style={[styles.subtitleImportButton, subtitleTracksLoading && styles.disabledControl]}
+                >
+                  <Ionicons name="refresh-outline" size={14} color="#fff" />
+                  <Text style={styles.subtitleImportLabel}>{subtitleTracksError ? 'Try again' : 'Refresh subtitles'}</Text>
+                </Pressable>
                 {preferences.preferredSubtitleLanguage ? (
                   <View style={[styles.settingOption, { minHeight: 38 }]}>
                     <Text style={[styles.settingOptionLabel, { flex: 1 }]}>Future downloads: {preferences.preferredSubtitleLanguage}</Text>
@@ -1942,15 +2039,25 @@ export default function Player() {
                 })}
                 {subtitleOptions.map((subtitle, index) => {
                   const language = subtitle.language || 'Subtitle';
-                  const selected = subtitleSelection.source === 'provider' && subtitleSelection.url === subtitle.url;
+                  const selected = (subtitleSelection.source === 'provider' && subtitleSelection.url === subtitle.url)
+                    || (subtitleSelection.source === 'local' && subtitleSelection.language.toLocaleLowerCase() === language.toLocaleLowerCase());
                   const preferred = !!preferences.preferredSubtitleLanguage
                     && !!findPreferredSubtitle([subtitle], preferences.preferredSubtitleLanguage);
                   return (
                     <View key={`${subtitle.code}-${language}-${index}`} style={[styles.settingOption, { gap: 6 }]}>
-                      <Pressable onPress={() => chooseSubtitle(subtitle.url, language)} style={{ flex: 1, minHeight: 36, justifyContent: 'center' }} accessibilityRole="button" accessibilityLabel={`Use ${language} subtitles now`} testID={`subtitle-track-${index}`}>
+                      <Pressable
+                        onPress={() => void downloadSubtitleTrack(subtitle)}
+                        disabled={!!savingSubtitleUrl}
+                        style={{ flex: 1, minHeight: 36, justifyContent: 'center' }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Download and apply ${language} subtitles`}
+                        accessibilityState={{ selected, disabled: !!savingSubtitleUrl }}
+                        testID={`subtitle-track-${index}`}
+                      >
                         <Text numberOfLines={1} style={styles.settingOptionLabel}>{language}</Text>
                         {subtitle.code ? <Text style={styles.settingsHint}>{subtitle.code}</Text> : null}
                       </Pressable>
+                      {selected ? <Ionicons name="checkmark" size={16} color={colors.primary} /> : null}
                       <Pressable
                         onPress={() => setPreferredLanguage(preferred ? '' : language)}
                         accessibilityRole="button"
@@ -1980,13 +2087,9 @@ export default function Player() {
                     <Ionicons name="checkmark" size={16} color={colors.primary} />
                   </View>
                 ) : null}
-                {!subtitleOptions.length && !nativeSubtitleTracks.length ? (
+                {!subtitleOptions.length && !nativeSubtitleTracks.length && !subtitleTracksLoading && !subtitleTracksError ? (
                   <Text style={styles.settingsHint}>
-                    {sourceQuery.isFetching
-                      ? 'Checking live subtitle tracks…'
-                      : sourceQuery.isError
-                        ? 'Live subtitle tracks could not be checked. Saved files remain available below.'
-                        : 'The provider did not list subtitle tracks for this video.'}
+                    {sourceQuery.isFetching ? 'Preparing the subtitle search…' : 'Open this section to search for available subtitles.'}
                   </Text>
                 ) : null}
 

@@ -456,7 +456,6 @@ try {
   const playerSource = readFileSync(path.join(projectDir, 'app', 'player.tsx'), 'utf8');
   for (const helper of [
     'selectNativeSubtitles',
-    'selectProviderSubtitles',
     'selectLocalSubtitles',
     'selectUrlSubtitles',
     'selectSubtitlesOff',
@@ -558,6 +557,14 @@ try {
   assert.match(playerSource, /removeSubtitleTimingOffset\(subtitleMediaKey,\s*subtitleTimingTrackKey\)/, 'reset should remove the saved correction for only the selected track');
   assert.match(playerSource, /effectiveSubtitleOffsetSeconds,\s*\)/, 'caption timing should be updated during rendering without replacing the video');
   assert.match(playerSource, /testID={`save-subtitle-\$\{index\}`}/, 'provider tracks should be downloadable from the player');
+  assert.match(playerSource, /import \* as Network from 'expo-network'/, 'subtitle lookups and downloads should detect offline devices');
+  assert.match(playerSource, /if \(category === 'language'\) void fetchSubtitleTracks\(\)/, 'opening audio and subtitle settings should fetch live caption tracks');
+  assert.match(playerSource, /testID="subtitle-retry"/, 'users should be able to retry a failed or offline subtitle lookup');
+  assert.match(playerSource, /You’re offline\. Connect to the internet and try again to load subtitles\./, 'an offline subtitle lookup should explain how to recover');
+  assert.match(playerSource, /getSubtitles\(\s*media,\s*stream,\s*Number\(params\.season \|\| activeDownload\?\.season \|\| 0\),\s*Number\(params\.episode \|\| activeDownload\?\.episode \|\| 0\),\s*\)/, 'subtitle lookup should target the current movie or episode');
+  assert.match(playerSource, /onPress=\{\(\) => void downloadSubtitleTrack\(subtitle\)\}/, 'selecting a provider subtitle should download and apply it');
+  assert.match(playerSource, /selectLocalSubtitles\(result\.content, result\.file\.language\)/, 'downloaded provider captions should be imported into the current player');
+  assert.doesNotMatch(playerSource, /chooseSubtitle\(/, 'provider captions should not be selected remotely without downloading them');
   assert.match(playerSource, /testID={`saved-subtitle-\$\{file\.id\}`}/, 'saved tracks should remain selectable offline');
   assert.match(playerSource, /const isLocal = params\.local === '1'/, 'downloaded video playback should use the local-file route');
   assert.match(playerSource, /useVideoPlayer\(url && !isSportsEmbed && !isPlutoHlsWeb \? playerSource\(url\) : null/, 'the local download URL should be passed to the video player');
