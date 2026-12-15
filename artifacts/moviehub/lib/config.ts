@@ -32,11 +32,8 @@ export const MOVIEBOX_STREAM_HEADERS = {
   'Sec-Fetch-Mode': 'cors',
   'Sec-Fetch-Dest': 'video',
 };
-// Sport3 servers are ordered: use the first as primary and the second as fallback.
-export const SPORTS_API_BASES = [
-  'https://movieapi1.nabeestech.com/sport3',
-  'https://movieapi2.nabeestech.com/sport3',
-] as const;
+// Sport808 exposes the live sports feed and playback resolver under one service.
+export const SPORT808_API_BASE = 'https://movieapi1.nabeestech.com/sport808';
 // Prefer the user's Pluto servers. The final entry matches the verified resolver
 // used by nabees-stream when those catalogs contain no playable channel ids.
 export const PLUTO_API_BASES = [

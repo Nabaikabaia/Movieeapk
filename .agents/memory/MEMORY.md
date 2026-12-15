@@ -1,7 +1,9 @@
 - [Android support target](android-support-target.md) — Moviehub targets Android 7+ across common phone brands; verify OS support separately from CPU architectures.
-- [Sports data policy](sports-data-policy.md) — sports content must come from the live API; cached data is only for offline use and must refresh on revisit.
+- [Sports data policy](sports-data-policy.md) — use Sport808 live data and signed browser-side HLS resolution; do not call retired Sport3 or invent feeds.
 - [Account sync scope](account-sync-scope.md) — sync selected preferences only; keep media, viewing data, onboarding, and device permissions local.
 - [GitHub push cadence](github-push-cadence.md) — push tested Moviehub code updates to the connected repository as they are completed.
 - [Expo Android download resume safety](expo-android-download-resume.md) — verify HTTP 206 and the exact Content-Range before resuming, because Android otherwise appends ignored-range responses.
+- [Exported download filenames](exported-download-filenames.md) — descriptive renaming applies only to exported video files; keep Moviehub’s in-app titles unchanged.
 - [Expo deep-link screenshots](expo-preview-deep-links.md) — wait for an unvisited route to finish bundling before judging its first preview screenshot.
 - [React Native Android module compatibility](react-native-android-modules.md) — keep custom Kotlin bridges aligned with RN 0.88 APIs and declare Expo config-plugin imports directly.
+- [MovieBox fallback policy](moviebox-source-fallback.md) — call MovieBox first; use service fallbacks only for regional blocks or empty streams, in API2→API1 order.

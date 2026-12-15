@@ -356,7 +356,7 @@ try {
     'Pluto player errors and stalls should start a silent reconnect');
   assert.match(player, /getPluto\(\)/,
     'direct Pluto streams should refresh their channel URL from the live feed');
-  assert.match(player, /\{!!url && !isSportsEmbed && controlsVisible/,
+  assert.match(player, /\{!!url && controlsVisible/,
     'player controls should not emit empty text nodes while the stream is reconnecting');
   assert.match(player, /!isSportsContent && !isLive/,
     'live channels should not show movie download actions');

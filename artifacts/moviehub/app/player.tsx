@@ -28,7 +28,6 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Network from 'expo-network';
 import { File } from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import * as WebBrowser from 'expo-web-browser';
 import { useColors } from '@/hooks/useColors';
 import { getPluto, getStreams, getSubtitles, Movie, verifyPluto, type Stream } from '@/lib/providers';
 import { getPlutoChannelKey, getPlutoPlaybackTarget } from '@/lib/plutoChannelFavorites';
@@ -82,74 +81,12 @@ import { getDownloadAudioLabel, getDownloadAudioVariantKey, normalizeDownloadRes
 import { getEpisodeIdentity } from '@/lib/downloadEpisodes';
 import { findNextDownloadedEpisode, isAutoplayEpisodeLoadFailure } from '@/lib/nextDownloadedEpisode';
 import { useUserPreferences } from '@/lib/UserPreferences';
-import { isSport3EmbedUrl } from '@/lib/sports';
-import { WebView } from 'react-native-webview';
+import { resolveSportsChannel } from '@/lib/sports';
 
 const speedSteps = [1, 1.25, 1.5, 1.75, 2];
 
 type PlayerRouteSource = { id: string; title: string; url: string; playback?: 'hls' | 'embed' };
 type PlayerSettingsCategory = 'main' | 'quality' | 'language' | 'speed' | 'display' | 'info';
-
-function SportsEmbed({
-  url,
-  onError,
-}: {
-  url: string;
-  onError: () => void;
-}) {
-  if (Platform.OS === 'web') {
-    return (
-      <View style={styles.sportsEmbedContainer}>
-        {React.createElement('iframe' as any, {
-          src: url,
-          title: 'Official live sports coverage',
-          allow: 'autoplay; encrypted-media; fullscreen; picture-in-picture',
-          allowFullScreen: true,
-          referrerPolicy: 'strict-origin-when-cross-origin',
-          onError,
-          style: {
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            border: 0,
-            backgroundColor: '#000',
-          },
-        })}
-        <Pressable
-          onPress={() => { void WebBrowser.openBrowserAsync(url).catch(onError); }}
-          accessibilityRole="button"
-          accessibilityLabel="Open official live sports stream in browser"
-          testID="sports-open-in-browser"
-          style={styles.sportsOpenButton}
-        >
-          <Ionicons name="open-outline" size={15} color="#fff" />
-          <Text style={styles.sportsOpenLabel}>Open stream</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  return (
-    <WebView
-      source={{ uri: url }}
-      style={StyleSheet.absoluteFill}
-      originWhitelist={['https://*']}
-      javaScriptEnabled
-      domStorageEnabled
-      allowsInlineMediaPlayback
-      allowsFullscreenVideo
-      mediaPlaybackRequiresUserAction={false}
-      thirdPartyCookiesEnabled
-      sharedCookiesEnabled
-      onShouldStartLoadWithRequest={(request) => request.url.startsWith('https://')}
-      onError={onError}
-      onHttpError={(event) => {
-        if (event.nativeEvent.statusCode >= 400) onError();
-      }}
-    />
-  );
-}
 
 function parsePlayerSources(input?: string | string[]): PlayerRouteSource[] {
   const value = Array.isArray(input) ? input[0] : input;
@@ -225,6 +162,13 @@ export default function Player() {
     channelId?: string;
     channelKey?: string;
     channelName?: string;
+    sportMatchId?: string;
+    sportChannelId?: string;
+    sportLeagueId?: string;
+    sportMatchTime?: string;
+    sportMatchType?: string;
+    sportStreamLabel?: string;
+    sportStreamQuality?: string;
     kind?: string;
     live?: string;
     sources?: string | string[];
@@ -233,10 +177,9 @@ export default function Player() {
   const mediaKind = String(params.kind || '').toLowerCase();
   const isPluto = mediaKind === 'pluto';
   const isPlutoHlsWeb = isPluto && Platform.OS === 'web';
-  const isSportsEmbedRoute = mediaKind === 'sports-embed';
-  const isSportsEmbed = isSportsEmbedRoute && isSport3EmbedUrl(initialUrl);
-  const isLive = params.live === '1' || !!params.channelId || ['live', 'sports', 'sports-embed', 'pluto'].includes(mediaKind);
-  const isSportsLive = mediaKind === 'sports' || isSportsEmbedRoute;
+  const isSportsLive = mediaKind === 'sports';
+  const isSportsHlsWeb = isSportsLive && Platform.OS === 'web';
+  const isLive = params.live === '1' || !!params.channelId || isSportsLive || mediaKind === 'pluto';
   const isSportsContent = mediaKind === 'sports' || mediaKind.startsWith('sports-');
   const routeSources = parsePlayerSources(params.sources);
   const title = String(params.title || 'Now playing');
@@ -261,14 +204,15 @@ export default function Player() {
   const nextEpisode = activeEpisodeIndex >= 0 && activeEpisodeIndex < episodeNumbers.length - 1
     ? episodeNumbers[activeEpisodeIndex + 1]
     : undefined;
-  const [url, setUrl] = useState(isSportsEmbedRoute && !isSportsEmbed ? '' : initialUrl);
+  const [url, setUrl] = useState(initialUrl);
   const [failure, setFailure] = useState('');
   const [autoplayRecoveryState, setAutoplayRecoveryState] = useState<'none' | 'available' | 'stopped'>('none');
-  const [embedRetryCount, setEmbedRetryCount] = useState(0);
+  const [sportsStreamResolving, setSportsStreamResolving] = useState(false);
   const [plutoRetry, setPlutoRetry] = useState(0);
   const [plutoReconnecting, setPlutoReconnecting] = useState(isPluto && !initialUrl);
   const [playing, setPlaying] = useState(false);
   const [playerStatus, setPlayerStatus] = useState<'idle' | 'loading' | 'readyToPlay' | 'error'>('idle');
+  const [sportsStreamRetry, setSportsStreamRetry] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [bufferedTime, setBufferedTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -491,6 +435,42 @@ export default function Player() {
 
   useKeepAwake();
 
+  useEffect(() => {
+    const channelId = String(params.sportChannelId || '');
+    if (!isSportsLive || initialUrl || !channelId) return undefined;
+    let active = true;
+    setSportsStreamResolving(true);
+    setFailure('');
+    setPlayerStatus('loading');
+    void resolveSportsChannel({
+      channelId,
+      leagueId: String(params.sportLeagueId || ''),
+      matchTime: Number(params.sportMatchTime || 0),
+      matchType: Number(params.sportMatchType || 0),
+    }).then((resolvedUrl) => {
+      if (!active) return;
+      activeUrlRef.current = resolvedUrl;
+      setUrl(resolvedUrl);
+    }).catch(() => {
+      if (!active) return;
+      setFailure('This live match stream could not be started. Return to Match Center and try another feed.');
+      setPlayerStatus('error');
+    }).finally(() => {
+      if (active) setSportsStreamResolving(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    initialUrl,
+    isSportsLive,
+    params.sportChannelId,
+    params.sportLeagueId,
+    params.sportMatchTime,
+    params.sportMatchType,
+    sportsStreamRetry,
+  ]);
+
   const sourceQuery = useQuery({
     queryKey: ['player-sources', params.id, params.season, params.episode],
     queryFn: async () => {
@@ -579,7 +559,7 @@ export default function Player() {
     };
   }, [isPluto, url, playing, params.channelId, params.channelKey, params.channelName, params.url, initialUrl, title]);
 
-  const player = useVideoPlayer(url && !isSportsEmbed && !isPlutoHlsWeb ? playerSource(url) : null, (instance) => {
+  const player = useVideoPlayer(url && !isPlutoHlsWeb && !isSportsHlsWeb ? playerSource(url) : null, (instance) => {
     instance.loop = false;
     instance.keepScreenOnWhilePlaying = true;
     instance.staysActiveInBackground = pipSupported;
@@ -607,6 +587,75 @@ export default function Player() {
       detach();
     };
   }, [isPlutoHlsWeb, url]);
+  useEffect(() => {
+    if (!isSportsHlsWeb || !url) return undefined;
+    const video = (videoViewRef.current as any)?.nativeRef?.current as HTMLVideoElement | undefined;
+    if (!video) return undefined;
+
+    let cancelled = false;
+    let detach: () => void = () => {};
+    setFailure('');
+    setPlayerStatus('loading');
+    video.crossOrigin = 'anonymous';
+    video.playsInline = true;
+    const onPlaying = () => {
+      setPlayerStatus('readyToPlay');
+      setPlaying(true);
+      setFailure('');
+    };
+    const onWaiting = () => setPlayerStatus('loading');
+    video.addEventListener('playing', onPlaying);
+    video.addEventListener('waiting', onWaiting);
+
+    void import('hls.js').then(({ default: Hls }) => {
+      if (cancelled) return;
+      if (Hls.isSupported()) {
+        const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+        hls.on(Hls.Events.MEDIA_ATTACHED, () => hls.loadSource(url));
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (cancelled) return;
+          setPlayerStatus('readyToPlay');
+          void video.play().catch(() => setPlaying(false));
+        });
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (!data.fatal || cancelled) return;
+          setFailure('This live match stream could not be loaded. Return to Match Center and try another feed.');
+          setPlayerStatus('error');
+          setPlaying(false);
+        });
+        hls.attachMedia(video);
+        detach = () => hls.destroy();
+        return;
+      }
+
+      if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = url;
+        video.addEventListener('loadedmetadata', () => {
+          if (cancelled) return;
+          setPlayerStatus('readyToPlay');
+          void video.play().catch(() => setPlaying(false));
+        }, { once: true });
+        return;
+      }
+
+      setFailure('This browser cannot play the live match stream.');
+      setPlayerStatus('error');
+    }).catch(() => {
+      if (cancelled) return;
+      setFailure('This live match stream could not be loaded. Return to Match Center and try another feed.');
+      setPlayerStatus('error');
+    });
+
+    return () => {
+      cancelled = true;
+      video.removeEventListener('playing', onPlaying);
+      video.removeEventListener('waiting', onWaiting);
+      detach();
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [isSportsHlsWeb, url]);
   const seekToTime = (targetTime: number) => {
     const activePlayer = playerRef.current;
     if (!activePlayer || !Number.isFinite(targetTime)) return;
@@ -1050,7 +1099,7 @@ export default function Player() {
   }, [audioTracks, player, requestedAudio]);
 
   useEffect(() => {
-    if (!url || isSportsEmbed) return;
+    if (!url || isSportsHlsWeb) return;
     setFailure('');
     setControlsVisible(true);
     if (isPluto) {
@@ -1060,7 +1109,7 @@ export default function Player() {
       plutoManuallyPausedRef.current = false;
     }
     player.play();
-  }, [isPluto, isSportsEmbed, player, url]);
+  }, [isPluto, isSportsHlsWeb, player, url]);
 
   useEffect(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
@@ -1123,7 +1172,7 @@ export default function Player() {
   const subtitleTimingDescription = effectiveSubtitleOffsetSeconds === 0
     ? 'captions are in sync'
     : `captions appear ${Math.abs(effectiveSubtitleOffsetSeconds)} seconds ${effectiveSubtitleOffsetSeconds > 0 ? 'later' : 'earlier'}`;
-  const isBuffering = !isSportsEmbed && shouldShowBufferingIndicator({
+  const isBuffering = shouldShowBufferingIndicator({
     url,
     status: playerStatus,
     failure,
@@ -1576,6 +1625,9 @@ export default function Player() {
     setFailure('');
     if (isPluto) {
       queuePlutoReconnect(true, true);
+    } else if (isSportsLive && params.sportChannelId) {
+      setUrl('');
+      setSportsStreamRetry((attempt) => attempt + 1);
     } else if (params.channelId) {
       setUrl('');
       setPlutoRetry((attempt) => attempt + 1);
@@ -1689,7 +1741,7 @@ export default function Player() {
   return (
     <View style={styles.root}>
       <StatusBar hidden />
-      {!isLandscape && !isSportsEmbedRoute ? (
+      {!isLandscape ? (
         <ScrollView
           style={styles.portraitInfoScroll}
           contentContainerStyle={[styles.portraitInfoContent, { paddingTop: portraitStageHeight + 18, paddingBottom: Math.max(insets.bottom, 18) + 24 }]}
@@ -1735,32 +1787,8 @@ export default function Player() {
           </View>
         </ScrollView>
       ) : null}
-      {isSportsEmbed && url ? (
-        <SportsEmbed
-          key={`${url}-${embedRetryCount}`}
-          url={url}
-          onError={() => setFailure('Official live coverage could not be loaded. Check your connection and try again.')}
-        />
-      ) : null}
-      {isSportsEmbed && failure ? (
-        <View style={styles.centerMessage}>
-          <Ionicons name="cloud-offline-outline" color={colors.primary} size={34} />
-          <Text style={styles.errorTitle}>{failure}</Text>
-          <Pressable
-            onPress={() => {
-              setFailure('');
-              setEmbedRetryCount((count) => count + 1);
-            }}
-            accessibilityRole="button"
-            testID="sports-embed-retry"
-            style={[styles.retryButton, { backgroundColor: colors.primary }]}
-          >
-            <Text style={styles.retryLabel}>Try again</Text>
-          </Pressable>
-        </View>
-      ) : null}
-      {!!url && (
-        !isSportsEmbed ? <VideoView
+      {!!url ? (
+        <VideoView
           ref={videoViewRef}
           player={player}
           style={!isLandscape ? [styles.portraitVideo, { height: portraitStageHeight }] : StyleSheet.absoluteFill}
@@ -1774,10 +1802,10 @@ export default function Player() {
             setSettingsOpen(false);
           }}
           onPictureInPictureStop={revealControls}
-        /> : null
-      )}
+        />
+      ) : null}
 
-      {!!url && !isSportsEmbed ? (
+      {!!url ? (
         <View
           {...surfaceGestureResponder.panHandlers}
           pointerEvents="box-none"
@@ -1830,6 +1858,11 @@ export default function Player() {
               <BufferMark />
               <Text testID="pluto-reconnecting" style={styles.bufferText}>Reconnecting to Pluto TV…</Text>
             </>
+          ) : sportsStreamResolving ? (
+            <>
+              <BufferMark />
+              <Text style={styles.bufferText}>Starting live match coverage…</Text>
+            </>
           ) : sourceQuery.isFetching ? (
             <>
               <BufferMark />
@@ -1838,7 +1871,11 @@ export default function Player() {
           ) : (
             <>
               <Ionicons name="cloud-offline-outline" color={colors.primary} size={34} />
-              <Text style={styles.errorTitle}>{statusText}</Text>
+              <Text style={styles.errorTitle}>
+                {isSportsLive
+                  ? failure || 'No live feed was selected. Return to Match Center and choose an available channel.'
+                  : statusText}
+              </Text>
               <Pressable onPress={retryPlayback} accessibilityRole="button" testID="player-retry" style={[styles.retryButton, { backgroundColor: colors.primary }]}>
                 <Text style={styles.retryLabel}>Try again</Text>
               </Pressable>
@@ -1847,7 +1884,7 @@ export default function Player() {
         </View>
       )}
 
-      {!!url && !isSportsEmbed && controlsVisible && !controlsLocked && (
+      {!!url && controlsVisible && !controlsLocked && (
         <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(140)} pointerEvents="box-none" style={!isLandscape ? [styles.chromePortrait, { height: portraitStageHeight }] : styles.chrome}>
           <LinearGradient colors={['rgba(4,5,7,.84)', 'rgba(4,5,7,.24)', 'transparent']} locations={[0, 0.72, 1]} style={!isLandscape ? [styles.topFade, { height: portraitStageHeight * 0.62 }] : styles.topFade} pointerEvents="none" />
           <LinearGradient colors={['transparent', 'rgba(4,5,7,.34)', 'rgba(4,5,7,.92)']} locations={[0, 0.2, 1]} style={!isLandscape ? [styles.bottomFade, { height: portraitStageHeight * 0.72 }] : styles.bottomFade} pointerEvents="none" />

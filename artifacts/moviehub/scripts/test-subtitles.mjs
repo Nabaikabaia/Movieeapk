@@ -567,7 +567,7 @@ try {
   assert.doesNotMatch(playerSource, /chooseSubtitle\(/, 'provider captions should not be selected remotely without downloading them');
   assert.match(playerSource, /testID={`saved-subtitle-\$\{file\.id\}`}/, 'saved tracks should remain selectable offline');
   assert.match(playerSource, /const isLocal = params\.local === '1'/, 'downloaded video playback should use the local-file route');
-  assert.match(playerSource, /useVideoPlayer\(url && !isSportsEmbed && !isPlutoHlsWeb \? playerSource\(url\) : null/, 'the local download URL should be passed to the video player');
+  assert.match(playerSource, /useVideoPlayer\(url && !isPlutoHlsWeb && !isSportsHlsWeb \? playerSource\(url\) : null/, 'the local download URL should be passed to the video player');
   assert.match(playerSource, /setPreferredSubtitleLanguage\(language\)/, 'subtitle language preference should persist for future downloads');
   assert.match(playerSource, /selectLocalSubtitles\(result\.content, result\.file\.language\)/, 'a downloaded subtitle should apply to the current playback without replacing the video');
   assert.match(playerSource, /getSavedSubtitleFiles\(subtitleMediaKey\)/, 'saved tracks should be loaded for the current movie or episode');
