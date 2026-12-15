@@ -172,7 +172,7 @@ export default function DownloadActionSheet({
                 <ActionRow icon="share-outline" label="Share local video" detail="Send the saved file to another app" testID="action-share-download" onPress={() => perform(onShare)} />
               ) : null}
               {item.state === 'complete' && onSave ? (
-                <ActionRow icon="save-outline" label="Save to device library" detail="Add this video to your Android library" testID="action-save-download" onPress={() => perform(onSave)} />
+                <ActionRow icon="download-outline" label="Export to device" detail="Save a copy to your Android video library" testID="action-save-download" onPress={() => perform(onSave)} />
               ) : null}
               {['downloading', 'paused', 'queued'].includes(item.state) && onCancel ? (
                 <ActionRow

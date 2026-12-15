@@ -420,6 +420,8 @@ export default function MovieDetails() {
           audioVariantKey: selectedAudioVariantKey,
           audioLabel: selectedAudioLabel,
           resolution: normalizeDownloadResolution(stream.quality),
+          sourceKind: stream.sourceKind,
+          sourceLabel: stream.sourceKind === 'fallback' ? 'Backup' : 'MovieBox',
         },
         stream.headers,
       );
@@ -520,6 +522,8 @@ export default function MovieDetails() {
             audioVariantKey: selectedAudioVariantKey,
             audioLabel: selectedAudioLabel,
             resolution: normalizeDownloadResolution(stream.quality),
+            sourceKind: stream.sourceKind,
+            sourceLabel: stream.sourceKind === 'fallback' ? 'Backup' : 'MovieBox',
           }, stream.headers);
           if (started) {
             queued += 1;

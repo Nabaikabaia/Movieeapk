@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Linking, NativeModules, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -11,10 +11,12 @@ import DownloadActionSheet from './DownloadActionSheet';
 import DownloadSelectionSheet from './DownloadSelectionSheet';
 import NabeesTechFooter from './NabeesTechFooter';
 import { userSafeErrorMessage } from '@/lib/userErrors';
-import { getCompletedLocalFileUri, getCompletedLocalFileUris } from '@/lib/downloadSharing';
+import { getCompletedLocalFileUri } from '@/lib/downloadSharing';
 import { getEpisodeIdentity, groupEpisodesBySeries } from '@/lib/downloadEpisodes';
 import { getDownloadVariantLabels } from '@/lib/downloadVariants';
 import { getSelectedDownloadItems, selectAllDownloadIds, toggleDownloadSelection } from '@/lib/downloadSelection';
+import { createDownloadExportCopy, removeDownloadExportCopy } from '@/lib/downloadExport';
+import LocalLibrary from '../app/(tabs)/library';
 
 const PREVIEW_MIN_BYTES = 1024 * 1024;
 const mb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB`
@@ -40,12 +42,13 @@ export default function DownloadsScreen() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectionActionsVisible, setSelectionActionsVisible] = useState(false);
+  const longPressHandled = useRef(false);
   const [notificationsAllowed, setNotificationsAllowed] = useState(true);
   const requestedTab = Array.isArray(params.tab) ? params.tab[0] : params.tab;
-  const [tab, setTab] = useState<'downloading' | 'downloaded'>(requestedTab === 'downloaded' ? 'downloaded' : 'downloading');
+  const [tab, setTab] = useState<'downloading' | 'downloaded' | 'library'>(requestedTab === 'downloaded' || requestedTab === 'library' ? requestedTab : 'downloading');
   const activeItems = useMemo(() => items.filter((item) => item.state !== 'complete'), [items]);
   const completedItems = useMemo(() => items.filter((item) => item.state === 'complete'), [items]);
-  const visibleItems = tab === 'downloading' ? activeItems : completedItems;
+  const visibleItems = tab === 'downloading' ? activeItems : tab === 'downloaded' ? completedItems : [];
   const series = useMemo(() => groupEpisodesBySeries(visibleItems), [visibleItems]);
   const selectedItems = useMemo(
     () => getSelectedDownloadItems(items, selectedIds),
@@ -54,7 +57,7 @@ export default function DownloadsScreen() {
   const selectedIdsSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
   useEffect(() => {
-    if (requestedTab === 'downloaded' || requestedTab === 'downloading') {
+    if (requestedTab === 'downloaded' || requestedTab === 'downloading' || requestedTab === 'library') {
       setTab(requestedTab);
       setSelectionMode(false);
       setSelectedIds([]);
@@ -108,9 +111,11 @@ export default function DownloadsScreen() {
   };
 
   const saveToLibrary = async (item: DownloadItem) => {
+    let exportUri = '';
     try {
-      const saved = await saveToDevice(item.localUri || item.uri);
-      if (saved) Alert.alert('Saved to device', 'This video is now in your Android video library.');
+      exportUri = await createDownloadExportCopy(item);
+      const saved = await saveToDevice(exportUri);
+      if (saved) Alert.alert('Export complete', 'This video was added to your Android library with an export-friendly filename.');
     } catch (error) {
       if (error instanceof SaveToDevicePermissionError) {
         Alert.alert('Video library access needed', error.canAskAgain
@@ -122,37 +127,41 @@ export default function DownloadsScreen() {
           { text: 'Open Settings', onPress: () => void Linking.openSettings() },
         ]);
       } else Alert.alert('Could not save video', userSafeErrorMessage(error, 'Try again after checking device storage.'));
+    } finally {
+      if (exportUri) await removeDownloadExportCopy(exportUri).catch(() => undefined);
     }
   };
 
   const shareLocalFile = async (item: DownloadItem) => {
-    const uri = getCompletedLocalFileUri(item, Platform.OS);
-    if (!uri) {
+    if (!getCompletedLocalFileUri(item, Platform.OS)) {
       Alert.alert('Sharing unavailable', 'Only completed downloads can be shared from Android.');
       return;
     }
+    let exportUri = '';
     try {
       if (!(await Sharing.isAvailableAsync())) {
         Alert.alert('Sharing unavailable', 'The Android share sheet is not available on this device.');
         return;
       }
-      await Sharing.shareAsync(uri, {
+      exportUri = await createDownloadExportCopy(item);
+      await Sharing.shareAsync(exportUri, {
         dialogTitle: `Share ${item.title}`,
         mimeType: 'video/mp4',
       });
     } catch (error) {
       Alert.alert('Could not share video', userSafeErrorMessage(error, 'Try again after checking device storage.'));
+    } finally {
+      if (exportUri) await removeDownloadExportCopy(exportUri).catch(() => undefined);
     }
   };
 
   const shareSelectedFiles = async () => {
-    const uris = getCompletedLocalFileUris(selectedItems, Platform.OS);
-    if (!uris.length) {
+    const shareableItems = selectedItems.filter((item) => !!getCompletedLocalFileUri(item, Platform.OS));
+    if (!shareableItems.length) {
       Alert.alert('Nothing ready to share', 'Only completed downloads with a saved video file can be shared.');
       return;
     }
-    const shareableItems = selectedItems.filter((item) => !!getCompletedLocalFileUri(item, Platform.OS));
-    if (uris.length === 1) {
+    if (shareableItems.length === 1) {
       await shareLocalFile(shareableItems[0]);
       return;
     }
@@ -161,10 +170,57 @@ export default function DownloadsScreen() {
       Alert.alert('Update needed', 'Sharing multiple videos together requires the latest installed Android app.');
       return;
     }
+    const exportUris: string[] = [];
+    let chooserOpened = false;
     try {
-      await shareModule.shareFiles(uris, `Share ${uris.length} Moviehub videos`);
+      for (const item of shareableItems) exportUris.push(await createDownloadExportCopy(item));
+      await shareModule.shareFiles(exportUris, `Share ${exportUris.length} Moviehub videos`);
+      chooserOpened = true;
     } catch (error) {
       Alert.alert('Could not share videos', userSafeErrorMessage(error, 'Try again after checking device storage.'));
+    } finally {
+      if (!chooserOpened) {
+        await Promise.all(exportUris.map((uri) => removeDownloadExportCopy(uri).catch(() => undefined)));
+      }
+    }
+  };
+
+  const exportSelectedFiles = async (itemsToExport: DownloadItem[]) => {
+    const exportable = itemsToExport.filter((item) => !!getCompletedLocalFileUri(item, Platform.OS));
+    if (!exportable.length) {
+      Alert.alert('Nothing ready to export', 'Only completed downloads with a saved video file can be exported.');
+      return;
+    }
+    let saved = 0;
+    let failed = 0;
+    for (const [index, item] of exportable.entries()) {
+      let exportUri = '';
+      try {
+        exportUri = await createDownloadExportCopy(item);
+        if (await saveToDevice(exportUri)) saved += 1;
+      } catch (error) {
+        if (error instanceof SaveToDevicePermissionError) {
+          const remainingItems = exportable.slice(index);
+          Alert.alert('Video library access needed', error.canAskAgain
+            ? 'Allow Moviehub to add videos to your Android library.'
+            : 'Allow video access in Android settings, then try again.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            ...(error.canAskAgain ? [{ text: 'Try again', onPress: () => void exportSelectedFiles(remainingItems) }] : []),
+            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+          ]);
+          break;
+        }
+        failed += 1;
+      } finally {
+        if (exportUri) await removeDownloadExportCopy(exportUri).catch(() => undefined);
+      }
+    }
+    if (saved || failed) {
+      Alert.alert(
+        saved ? 'Export complete' : 'Export unavailable',
+        `${saved} of ${exportable.length} completed video${exportable.length === 1 ? '' : 's'} saved to your device library${failed ? ` · ${failed} could not be exported` : ''}.`,
+      );
     }
   };
 
@@ -181,6 +237,23 @@ export default function DownloadsScreen() {
 
   const toggleSelectedItems = (ids: string[]) => {
     setSelectedIds((current) => toggleDownloadSelection(current, ids));
+  };
+
+  const handleDownloadPress = (item: DownloadItem) => {
+    if (longPressHandled.current) {
+      longPressHandled.current = false;
+      return;
+    }
+    if (selectionMode) toggleSelectedItems([item.id]);
+    else openPlayer(item);
+  };
+
+  const handleDownloadLongPress = (ids: string[]) => {
+    if (selectionMode) return;
+    longPressHandled.current = true;
+    setTimeout(() => { longPressHandled.current = false; }, 1200);
+    setSelectionMode(true);
+    setSelectedIds([...new Set(ids)]);
   };
 
   const selectAllVisibleItems = () => {
@@ -224,12 +297,15 @@ export default function DownloadsScreen() {
     const playable = item.state === 'complete' || (Platform.OS !== 'web' && item.bytes >= PREVIEW_MIN_BYTES);
     return (
       <Pressable
-        onPress={() => selectionMode ? toggleSelectedItems([item.id]) : openPlayer(item)}
+        onPress={() => handleDownloadPress(item)}
+        onLongPress={() => handleDownloadLongPress([item.id])}
+        delayLongPress={360}
         accessibilityRole={selectionMode ? 'checkbox' : 'button'}
         accessibilityState={selectionMode ? { checked: selectedIdsSet.has(item.id) } : undefined}
         accessibilityLabel={selectionMode
           ? `${selectedIdsSet.has(item.id) ? 'Deselect' : 'Select'} ${item.title}`
           : item.state === 'complete' ? `Play ${item.title} offline` : playable ? `Preview ${item.title}` : `Preview ${item.title}, waiting for more data`}
+        accessibilityHint={selectionMode ? undefined : 'Long press to select this download'}
         testID={`play-download-${item.id}`}
         style={{ width: dimensions.width, height: dimensions.height, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}
       >
@@ -264,7 +340,17 @@ export default function DownloadsScreen() {
             </Pressable>
           ) : null}
           {poster(item, { width: 58, height: 78 })}
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <Pressable
+            onPress={() => handleDownloadPress(item)}
+            onLongPress={() => handleDownloadLongPress([item.id])}
+            delayLongPress={360}
+            accessibilityRole={selectionMode ? 'checkbox' : 'button'}
+            accessibilityState={selectionMode ? { checked: selectedIdsSet.has(item.id) } : undefined}
+            accessibilityLabel={selectionMode ? `${selectedIdsSet.has(item.id) ? 'Deselect' : 'Select'} ${item.title}` : `Open ${item.title}`}
+            accessibilityHint={selectionMode ? undefined : 'Long press to select this download'}
+            testID={`download-longpress-select-${item.id}`}
+            style={{ flex: 1, minWidth: 0 }}
+          >
             <Text numberOfLines={1} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 14 }}>
               {identity ? `S${String(identity.season || 1).padStart(2, '0')} · E${String(identity.episode || 1).padStart(2, '0')}` : item.title}
             </Text>
@@ -280,7 +366,7 @@ export default function DownloadsScreen() {
             {item.state !== 'complete' && item.total > 0 ? (
               <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 10, marginTop: 5 }}>{Math.round(progress * 100)}%</Text>
             ) : null}
-          </View>
+          </Pressable>
           {!selectionMode ? transferControl(item) : null}
           {!selectionMode ? (
             <Pressable onPress={() => openOverflow(item)} accessibilityRole="button" accessibilityLabel={`More actions for ${item.title}`} testID={`download-actions-${item.id}`} style={styles.iconButton}>
@@ -312,7 +398,14 @@ export default function DownloadsScreen() {
     const selectedCount = group.items.filter((item) => selectedIdsSet.has(item.id)).length;
     const isFullySelected = selectedCount === group.items.length && group.items.length > 0;
     return (
-      <Pressable key={group.key} onPress={() => selectionMode ? toggleSelectedItems(group.items.map((item) => item.id)) : openSeries()} accessibilityRole={selectionMode ? 'checkbox' : 'button'} accessibilityState={selectionMode ? { checked: isFullySelected ? true : selectedCount ? 'mixed' : false } : undefined} accessibilityLabel={selectionMode ? `${isFullySelected ? 'Deselect' : 'Select'} all ${group.items.length} downloads for ${group.title}` : `Open ${group.title}, ${group.items.length} downloads`} testID={`series-${group.key}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 13, padding: 13, borderRadius: 19, backgroundColor: colors.card, borderWidth: 1, borderColor: selectedCount ? colors.primary : colors.border }}>
+      <Pressable key={group.key} onPress={() => {
+        if (longPressHandled.current) {
+          longPressHandled.current = false;
+          return;
+        }
+        if (selectionMode) toggleSelectedItems(group.items.map((item) => item.id));
+        else openSeries();
+      }} onLongPress={() => handleDownloadLongPress(group.items.map((item) => item.id))} delayLongPress={360} accessibilityRole={selectionMode ? 'checkbox' : 'button'} accessibilityState={selectionMode ? { checked: isFullySelected ? true : selectedCount ? 'mixed' : false } : undefined} accessibilityLabel={selectionMode ? `${isFullySelected ? 'Deselect' : 'Select'} all ${group.items.length} downloads for ${group.title}` : `Open ${group.title}, ${group.items.length} downloads`} accessibilityHint={selectionMode ? undefined : 'Long press to select this series'} testID={`series-${group.key}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 13, padding: 13, borderRadius: 19, backgroundColor: colors.card, borderWidth: 1, borderColor: selectedCount ? colors.primary : colors.border }}>
         {selectionMode ? <Ionicons name={isFullySelected ? 'checkmark-circle' : selectedCount ? 'remove-circle' : 'ellipse-outline'} size={22} color={selectedCount ? colors.primary : colors.mutedForeground} /> : null}
         <View style={{ width: 58, height: 76, borderRadius: 11, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
           {group.posterUrl ? <Image source={{ uri: group.posterUrl }} contentFit="cover" cachePolicy="disk" style={{ width: '100%', height: '100%' }} /> : <Ionicons name="albums-outline" size={23} color={colors.primary} />}
@@ -328,51 +421,74 @@ export default function DownloadsScreen() {
   };
 
   const currentCount = visibleItems.length;
-  return (
+  const downloadsHeader = (
     <>
-    <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ paddingTop: insets.top + 14, paddingHorizontal: 18, paddingBottom: 125 }} showsVerticalScrollIndicator={false}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
         <View>
           <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10, letterSpacing: 1.6 }}>MADE FOR OFFLINE</Text>
           <Text style={{ color: colors.foreground, fontFamily: 'Outfit_800ExtraBold', fontSize: 31, marginTop: 3 }}>Downloads</Text>
-          <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 3 }}>{completedItems.length} ready to watch · {activeItems.length} still saving</Text>
+          <Text style={{ color: colors.mutedForeground, fontSize: 12, marginTop: 3 }}>{completedItems.length} ready offline · {activeItems.length} active</Text>
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 4 }}>
           <View style={{ width: 43, height: 43, borderRadius: 15, backgroundColor: `${colors.primary}20`, alignItems: 'center', justifyContent: 'center' }}>
             <Ionicons name="cloud-download-outline" size={20} color={colors.primary} />
           </View>
-          {visibleItems.length ? (
-            <Pressable
-              onPress={() => selectionMode ? exitSelectionMode() : setSelectionMode(true)}
-              accessibilityRole="button"
-              accessibilityLabel={selectionMode ? 'Finish selecting downloads' : 'Select downloads'}
-              testID="downloads-toggle-selection"
-              style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: selectionMode ? colors.primary : colors.card, borderWidth: 1, borderColor: selectionMode ? colors.primary : colors.border }}
-            >
-              <Text style={{ color: selectionMode ? colors.primaryForeground : colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>
-                {selectionMode ? 'Done' : 'Select'}
-              </Text>
+          {selectionMode ? (
+            <Pressable onPress={exitSelectionMode} accessibilityRole="button" accessibilityLabel="Finish selecting downloads" testID="downloads-toggle-selection" style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary, borderWidth: 1, borderColor: colors.primary }}>
+              <Text style={{ color: colors.primaryForeground, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>Done</Text>
             </Pressable>
           ) : null}
         </View>
       </View>
-
       <View accessibilityRole="tablist" style={{ flexDirection: 'row', padding: 4, marginTop: 23, borderRadius: 15, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
         {([
-          { key: 'downloading' as const, label: 'Downloading', count: activeItems.length },
-          { key: 'downloaded' as const, label: 'Downloaded', count: completedItems.length },
+          { key: 'downloading' as const, label: 'Active', count: activeItems.length },
+          { key: 'downloaded' as const, label: 'Ready', count: completedItems.length },
+          { key: 'library' as const, label: 'Device', count: undefined },
         ]).map((entry) => {
           const selected = tab === entry.key;
           return (
-            <Pressable key={entry.key} onPress={() => { setTab(entry.key); exitSelectionMode(); }} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={`${entry.label}, ${entry.count} items`} testID={`downloads-tab-${entry.key}`} style={{ flex: 1, minHeight: 43, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 11, backgroundColor: selected ? colors.primary : 'transparent' }}>
+            <Pressable key={entry.key} onPress={() => { setTab(entry.key); exitSelectionMode(); }} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={entry.count === undefined ? 'On this device, local video library' : `${entry.key === 'downloaded' ? 'Completed downloads, ready offline' : 'Active downloads'}, ${entry.count} items`} testID={`downloads-tab-${entry.key}`} style={{ flex: 1, minHeight: 43, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderRadius: 11, backgroundColor: selected ? colors.primary : 'transparent' }}>
               <Text style={{ color: selected ? colors.primaryForeground : colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{entry.label}</Text>
-              <View style={{ minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? 'rgba(0,0,0,.2)' : colors.secondary }}>
-                <Text style={{ color: selected ? colors.primaryForeground : colors.mutedForeground, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>{entry.count}</Text>
-              </View>
+              {entry.count === undefined ? <Ionicons name="folder-open-outline" size={14} color={selected ? colors.primaryForeground : colors.mutedForeground} /> : (
+                <View style={{ minWidth: 20, height: 20, paddingHorizontal: 5, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: selected ? 'rgba(0,0,0,.2)' : colors.secondary }}>
+                  <Text style={{ color: selected ? colors.primaryForeground : colors.mutedForeground, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>{entry.count}</Text>
+                </View>
+              )}
             </Pressable>
           );
         })}
       </View>
+    </>
+  );
+
+  if (tab === 'library') {
+    return (
+      <>
+        <View style={{ flex: 1, backgroundColor: colors.background }}>
+          <View style={{ paddingTop: insets.top + 14, paddingHorizontal: 18 }}>{downloadsHeader}</View>
+          <View style={{ flex: 1, minHeight: 0, marginTop: 13, paddingHorizontal: 18 }}>
+            <LocalLibrary embedded />
+          </View>
+          <NabeesTechFooter />
+        </View>
+        <DownloadActionSheet
+          item={actionItem}
+          visible={!!actionItem}
+          onClose={() => setActionItem(null)}
+          onDelete={(item) => void remove(item.id)}
+          onCancel={(item) => void cancel(item.id)}
+          onShare={(item) => void shareLocalFile(item)}
+          onSave={Platform.OS === 'android' ? (item) => void saveToLibrary(item) : undefined}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+    <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={{ paddingTop: insets.top + 14, paddingHorizontal: 18, paddingBottom: 125 }} showsVerticalScrollIndicator={false}>
+      {downloadsHeader}
 
       {selectionMode ? (
         <View style={{ marginTop: 12, padding: 12, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
@@ -440,7 +556,7 @@ export default function DownloadsScreen() {
       onDelete={(item) => void remove(item.id)}
       onCancel={(item) => void cancel(item.id)}
       onShare={(item) => void shareLocalFile(item)}
-      onSave={(item) => void saveToLibrary(item)}
+      onSave={Platform.OS === 'android' ? (item) => void saveToLibrary(item) : undefined}
     />
     <DownloadSelectionSheet
       items={selectedItems}
@@ -448,6 +564,7 @@ export default function DownloadsScreen() {
       onClose={() => setSelectionActionsVisible(false)}
       onDelete={() => void deleteSelectedFiles()}
       onShare={() => void shareSelectedFiles()}
+      onExport={() => void exportSelectedFiles(selectedItems)}
     />
     </>
   );

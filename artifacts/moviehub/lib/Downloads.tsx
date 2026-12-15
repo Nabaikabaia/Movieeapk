@@ -28,6 +28,7 @@ import {
   shouldAutoResumeDownload,
 } from './downloadRecovery';
 import { findMatchingDownloadVariant } from './downloadVariants';
+import { cleanupExpiredDownloadExports } from './downloadExport';
 import { userSafeErrorMessage } from './userErrors';
 
 export type DownloadMetadata = {
@@ -44,6 +45,8 @@ export type DownloadMetadata = {
   audioVariantKey?: string;
   audioLabel?: string;
   resolution?: string;
+  sourceKind?: 'moviebox' | 'fallback';
+  sourceLabel?: string;
 };
 export type DownloadItem = DownloadMetadata & {
   id: string;
@@ -95,6 +98,9 @@ export function DownloadsProvider({children}:{children:React.ReactNode}) {
      isEnabled: () => notificationEnabled.current,
      loadNotifications: async () => await import('expo-notifications') as unknown as DownloadNotificationApi,
    }), []);
+    useEffect(() => {
+      void cleanupExpiredDownloadExports();
+    }, []);
   const loaded=useRef(false);
    const blockedAlertShown=useRef(false);
   const commitItems=useCallback((next:DownloadItem[])=>{

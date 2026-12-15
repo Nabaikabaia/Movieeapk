@@ -48,11 +48,11 @@ function VideoPreview({uri,name,color,background,onPress}:{uri:string;name:strin
     testID="retry-video-preview"
     hitSlop={4}
     style={{position:'absolute',top:4,right:4,minWidth:48,height:23,paddingHorizontal:6,borderRadius:12,backgroundColor:'rgba(0,0,0,0.82)',flexDirection:'row',alignItems:'center',justifyContent:'center',gap:3}}
-   ><Ionicons name="refresh" size={11} color="white"/><Text style={{color:'white',fontSize:9,fontFamily:'Inter_600SemiBold'}}>Retry</Text></Pressable>:null}
+    ><Ionicons name="refresh" size={11} color="white"/><Text style={{color:'white',fontSize:9,fontFamily:'Outfit_600SemiBold'}}>Retry</Text></Pressable>:null}
   </View>;
 }
 
-export default function Library(){
+export default function Library({embedded=false}:{embedded?:boolean}={}){
  const c=useColors(),r=useRouter();const fav=useFavorites();
  const[videos,setVideos]=useState<LocalVideo[]>([]),[deviceVideos,setDeviceVideos]=useState<LocalVideo[]>([]);
   const[tab,setTab]=useState<'saved'|'device'>('device'),[busy,setBusy]=useState(false),[scannedCount,setScannedCount]=useState(0);
@@ -151,26 +151,27 @@ export default function Library(){
    return <View key={`${video.source}-${video.id}`} style={{flexDirection:'row',alignItems:'center',padding:12,borderRadius:15,backgroundColor:c.card,gap:12}}>
     <VideoPreview uri={video.uri} name={video.name} color={c.mutedForeground} background={c.secondary} onPress={()=>open(video)}/>
    <Pressable onPress={()=>open(video)} style={{flex:1}}>
-    <Text numberOfLines={2} style={{color:c.foreground,fontFamily:'Inter_600SemiBold'}}>{video.name}</Text>
+     <Text numberOfLines={2} style={{color:c.foreground,fontFamily:'Outfit_600SemiBold'}}>{video.name}</Text>
       <Text style={{color:c.mutedForeground,marginTop:5,fontSize:12}}>{episode?`${episode.series} · S${String(episode.season).padStart(2,'0')} E${String(episode.episode).padStart(2,'0')}`:'Movie / video'} · {video.source==='picked'?'Saved in Moviehub':'On this device'}</Text>
    </Pressable>
    {video.source==='picked'?<Pressable onPress={()=>void remove(video)} accessibilityLabel="Remove local video" style={{padding:8}}><Ionicons name="trash-outline" size={18} color={c.mutedForeground}/></Pressable>:null}
   </View>;
    };
-  const libraryHeader=<>
-   <Pressable onPress={()=>r.back()} accessibilityLabel="Go back" style={{alignSelf:'flex-start',padding:8,marginBottom:12}}><Ionicons name="arrow-back" size={22} color={c.foreground}/></Pressable>
-   <Text style={{fontFamily:'Outfit_800ExtraBold',fontSize:28,color:c.foreground}}>My library</Text><Text style={{color:c.mutedForeground,marginTop:4}}>Your saved films and videos on this device.</Text>
-   <View style={{flexDirection:'row',backgroundColor:c.card,borderRadius:13,padding:4,marginTop:20}}>{(['saved','device'] as const).map(x=><Pressable key={x} onPress={()=>setTab(x)} style={{flex:1,alignItems:'center',padding:10,borderRadius:10,backgroundColor:tab===x?c.secondary:'transparent'}}><Text style={{color:tab===x?c.foreground:c.mutedForeground,fontFamily:'Inter_600SemiBold'}}>{x==='saved'?'Favourites':'On this device'}</Text></Pressable>)}</View>
+   const libraryHeader=<>
+    {!embedded?<Pressable onPress={()=>r.back()} accessibilityRole="button" accessibilityLabel="Go back" style={{alignSelf:'flex-start',padding:8,marginBottom:12}}><Ionicons name="arrow-back" size={22} color={c.foreground}/></Pressable>:null}
+    {embedded?<Text style={{color:c.primary,fontFamily:'Outfit_700Bold',fontSize:10,letterSpacing:1.4,marginBottom:5}}>LOCAL DEVICE LIBRARY</Text>:null}
+    <Text style={{fontFamily:'Outfit_800ExtraBold',fontSize:embedded?24:28,color:c.foreground}}>{embedded?'On this device':'My library'}</Text><Text style={{color:c.mutedForeground,marginTop:4}}>Browse videos stored on your device, separately from offline downloads.</Text>
+    <View style={{flexDirection:'row',backgroundColor:c.card,borderRadius:13,padding:4,marginTop:16}}>{(['saved','device'] as const).map(x=><Pressable key={x} onPress={()=>setTab(x)} accessibilityRole="tab" accessibilityState={{selected:tab===x}} accessibilityLabel={x==='saved'?'Favourites':'Videos on this device'} style={{flex:1,alignItems:'center',padding:10,borderRadius:10,backgroundColor:tab===x?c.secondary:'transparent'}}><Text style={{color:tab===x?c.foreground:c.mutedForeground,fontFamily:'Outfit_600SemiBold'}}>{x==='saved'?'Favourites':'Device videos'}</Text></Pressable>)}</View>
   </>;
-  if(tab==='saved')return <ScrollView style={{flex:1,backgroundColor:c.background}} contentContainerStyle={{padding:20,paddingTop:60,paddingBottom:110}}>{libraryHeader}{fav.items.length?<View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',marginTop:23}}>{fav.items.map(m=><Poster key={m.subjectId} movie={m} width={142} onPress={()=>r.push({pathname:'/movie',params:{id:String(m.subjectId),detailPath:String(m.detailPath||'')}})}/>)}</View>:<Empty icon="heart-outline" title="Keep your next watch close" subtitle="Save a film from its details page and it will appear here."/>}</ScrollView>;
+   if(tab==='saved')return <ScrollView style={{flex:1,backgroundColor:c.background}} contentContainerStyle={{paddingHorizontal:embedded?0:20,paddingTop:embedded?8:60,paddingBottom:embedded?24:110}}>{libraryHeader}{fav.items.length?<View style={{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',marginTop:embedded?18:23}}>{fav.items.map(m=><Poster key={m.subjectId} movie={m} width={142} onPress={()=>r.push({pathname:'/movie',params:{id:String(m.subjectId),detailPath:String(m.detailPath||'')}})}/>)}</View>:<Empty icon="heart-outline" title="Keep your next watch close" subtitle="Save a film from its details page and it will appear here."/>}</ScrollView>;
   const renderListRow=({item}:{item:DeviceListRow})=>{
-   if(item.type==='folder')return <View style={{flexDirection:'row',alignItems:'center',gap:8,paddingTop:15,paddingBottom:6}}><Ionicons name="folder-outline" size={17} color={c.primary}/><Text style={{color:c.foreground,fontFamily:'Inter_700Bold',fontSize:16,flex:1}}>{item.title}</Text><Text style={{color:c.mutedForeground,fontSize:11}}>{item.count}</Text></View>;
-   if(item.type==='series')return <Text style={{color:c.mutedForeground,fontFamily:'Inter_600SemiBold',fontSize:13,marginTop:8,marginBottom:2}}>{item.title}</Text>;
+   if(item.type==='folder')return <View style={{flexDirection:'row',alignItems:'center',gap:8,paddingTop:15,paddingBottom:6}}><Ionicons name="folder-outline" size={17} color={c.primary}/><Text style={{color:c.foreground,fontFamily:'Outfit_700Bold',fontSize:16,flex:1}}>{item.title}</Text><Text style={{color:c.mutedForeground,fontSize:11}}>{item.count}</Text></View>;
+   if(item.type==='series')return <Text style={{color:c.mutedForeground,fontFamily:'Outfit_600SemiBold',fontSize:13,marginTop:8,marginBottom:2}}>{item.title}</Text>;
    return renderVideo(item.video);
   };
   return <FlatList
-   style={{flex:1,backgroundColor:c.background}}
-   contentContainerStyle={{padding:20,paddingTop:60,paddingBottom:110}}
+    style={{flex:1,backgroundColor:c.background}}
+    contentContainerStyle={{padding:embedded?0:20,paddingTop:embedded?8:60,paddingBottom:embedded?24:110}}
    data={deviceRows}
    keyExtractor={item=>item.key}
    renderItem={renderListRow}
@@ -182,15 +183,15 @@ export default function Library(){
    ListHeaderComponent={<View>
     {libraryHeader}
     <View style={{flexDirection:'row',gap:9,marginTop:17}}>
-     <Pressable onPress={()=>void browseDevice()} disabled={busy} testID="browse-device-videos" style={{flex:1,flexDirection:'row',justifyContent:'center',gap:7,alignItems:'center',padding:13,backgroundColor:c.primary,borderRadius:14,opacity:busy?.7:1}}><Ionicons name="refresh-outline" size={18} color="white"/><Text style={{color:'white',fontFamily:'Inter_700Bold'}}>{busy?`Scanning ${scannedCount||''}…`:'Refresh videos'}</Text></Pressable>
-     <Pressable onPress={()=>void pick()} disabled={busy} testID="pick-local-video" style={{flex:1,flexDirection:'row',justifyContent:'center',gap:7,alignItems:'center',padding:13,backgroundColor:c.card,borderRadius:14,borderWidth:1,borderColor:c.border,opacity:busy?.7:1}}><Ionicons name="folder-open-outline" size={18} color={c.foreground}/><Text style={{color:c.foreground,fontFamily:'Inter_700Bold'}}>Choose files</Text></Pressable>
+      <Pressable onPress={()=>void browseDevice()} disabled={busy} accessibilityRole="button" accessibilityLabel={busy?`Scanning ${scannedCount} videos`:'Refresh device videos'} testID="browse-device-videos" style={{flex:1,flexDirection:'row',justifyContent:'center',gap:7,alignItems:'center',padding:13,backgroundColor:c.primary,borderRadius:14,opacity:busy?.7:1}}><Ionicons name="refresh-outline" size={18} color="white"/><Text style={{color:'white',fontFamily:'Outfit_700Bold'}}>{busy?`Scanning ${scannedCount||''}…`:'Refresh videos'}</Text></Pressable>
+      <Pressable onPress={()=>void pick()} disabled={busy} accessibilityRole="button" accessibilityLabel="Choose video files" testID="pick-local-video" style={{flex:1,flexDirection:'row',justifyContent:'center',gap:7,alignItems:'center',padding:13,backgroundColor:c.card,borderRadius:14,borderWidth:1,borderColor:c.border,opacity:busy?.7:1}}><Ionicons name="folder-open-outline" size={18} color={c.foreground}/><Text style={{color:c.foreground,fontFamily:'Outfit_700Bold'}}>Choose files</Text></Pressable>
     </View>
     <Text style={{color:c.mutedForeground,fontSize:12,lineHeight:18,marginTop:9}}>Videos refresh automatically when this library opens and are grouped by device folder.</Text>
     <View style={{marginTop:17,borderRadius:14,backgroundColor:c.card,borderWidth:1,borderColor:c.border,paddingHorizontal:12,flexDirection:'row',alignItems:'center',gap:8}}>
      <Ionicons name="search-outline" size={18} color={c.mutedForeground}/><TextInput value={filter} onChangeText={setFilter} placeholder="Search video names or folders" placeholderTextColor={c.mutedForeground} returnKeyType="search" style={{flex:1,color:c.foreground,paddingVertical:12}}/>
     </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,marginTop:13}}>
-     {([['all','All videos'],['series','Series'],['movies','Movies & unclassified']] as const).map(([value,label])=><Pressable key={value} onPress={()=>setCategory(value)} accessibilityRole="button" accessibilityState={{selected:category===value}} style={{paddingHorizontal:12,paddingVertical:8,borderRadius:18,backgroundColor:category===value?c.primary:c.card,borderWidth:1,borderColor:category===value?c.primary:c.border}}><Text style={{color:c.foreground,fontFamily:'Inter_600SemiBold',fontSize:11}}>{label}</Text></Pressable>)}
+      {([['all','All videos'],['series','Series'],['movies','Movies & unclassified']] as const).map(([value,label])=><Pressable key={value} onPress={()=>setCategory(value)} accessibilityRole="button" accessibilityState={{selected:category===value}} accessibilityLabel={`Filter by ${label}`} style={{paddingHorizontal:12,paddingVertical:8,borderRadius:18,backgroundColor:category===value?c.primary:c.card,borderWidth:1,borderColor:category===value?c.primary:c.border}}><Text style={{color:c.foreground,fontFamily:'Outfit_600SemiBold',fontSize:11}}>{label}</Text></Pressable>)}
     </ScrollView>
     <View style={{flexDirection:'row',gap:8,marginTop:10}}>
      {([['newest','Newest'],['oldest','Oldest'],['name','Name']] as const).map(([value,label])=><Pressable key={value} onPress={()=>setSort(value)} accessibilityRole="button" accessibilityState={{selected:sort===value}} style={{paddingHorizontal:10,paddingVertical:7,borderRadius:12,backgroundColor:sort===value?c.secondary:'transparent'}}><Text style={{color:sort===value?c.foreground:c.mutedForeground,fontSize:11}}>{label}</Text></Pressable>)}

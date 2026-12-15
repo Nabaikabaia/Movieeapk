@@ -20,7 +20,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 
-type Destination = 'downloads' | 'search' | 'pluto' | 'library' | 'discover';
+type Destination = 'search' | 'discover' | 'sports';
 
 type MoreQuickPanelProps = {
   visible: boolean;
@@ -28,25 +28,15 @@ type MoreQuickPanelProps = {
   onNavigate: (destination: Destination) => void;
 };
 
-const FEATURED_LINKS: Array<{
-  destination: Destination;
-  label: string;
-  detail: string;
-  icon: keyof typeof Ionicons.glyphMap;
-}> = [
-  { destination: 'library', label: 'My library', detail: 'Videos on this device', icon: 'folder-open-outline' },
-];
-
 const QUICK_LINKS: Array<{
   destination: Destination;
   label: string;
   detail: string;
   icon: keyof typeof Ionicons.glyphMap;
 }> = [
-  { destination: 'downloads', label: 'Downloads', detail: 'Take it offline', icon: 'download-outline' },
   { destination: 'search', label: 'Search', detail: 'Find your next watch', icon: 'search-outline' },
-  { destination: 'pluto', label: 'Pluto TV', detail: 'Free live TV', icon: 'planet-outline' },
   { destination: 'discover', label: 'Genres', detail: 'Browse by genre', icon: 'list-outline' },
+  { destination: 'sports', label: 'Sports', detail: 'Live and upcoming', icon: 'trophy-outline' },
 ];
 
 export default function MoreQuickPanel({ visible, onClose, onNavigate }: MoreQuickPanelProps) {
@@ -140,7 +130,7 @@ export default function MoreQuickPanel({ visible, onClose, onNavigate }: MoreQui
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13 }}>
             <View>
               <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 19 }}>More to explore</Text>
-              <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, marginTop: 2 }}>Saved videos, live channels and shortcuts.</Text>
+                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, marginTop: 2 }}>Search, sports and shortcuts.</Text>
             </View>
             <Pressable
               onPress={onClose}
@@ -152,38 +142,6 @@ export default function MoreQuickPanel({ visible, onClose, onNavigate }: MoreQui
             >
               <Ionicons name="close" size={19} color={colors.foreground} />
             </Pressable>
-          </View>
-
-          <View style={{ flexDirection: 'row', gap: 9, marginBottom: 15 }}>
-            {FEATURED_LINKS.map((item, index) => (
-              <Pressable
-                key={item.destination}
-                onPress={() => navigateTo(item.destination)}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.label}. ${item.detail}`}
-                testID={`more-quick-${item.destination}`}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  minHeight: 88,
-                  justifyContent: 'space-between',
-                  padding: 12,
-                  borderRadius: 19,
-                  borderWidth: 1,
-                  borderColor: pressed ? 'rgba(255,255,255,.2)' : 'rgba(255,255,255,.09)',
-                  backgroundColor: pressed ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.045)',
-                  opacity: pressed ? 0.86 : 1,
-                  transform: [{ scale: pressed ? 0.985 : 1 }],
-                })}
-              >
-                <View style={{ width: 35, height: 35, borderRadius: 12, backgroundColor: index === 0 ? 'rgba(255,255,255,.09)' : `${colors.primary}25`, alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name={item.icon} size={17} color={index === 0 ? colors.foreground : colors.primary} />
-                </View>
-                <View>
-                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 12 }}>{item.label}</Text>
-                  <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 9, marginTop: 2 }}>{item.detail}</Text>
-                </View>
-              </Pressable>
-            ))}
           </View>
 
           <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_700Bold', fontSize: 9, letterSpacing: 1.1, marginBottom: 7 }}>SHORTCUTS</Text>

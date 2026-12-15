@@ -29,6 +29,7 @@ try {
   const {
     getCompletedLocalFileUri,
     getCompletedLocalFileUris,
+      buildExportFilename,
   } = loadTypeScriptModule('lib/downloadSharing.ts');
 
   assert.deepEqual(toggleDownloadSelection([], ['a', 'b']), ['a', 'b']);
@@ -55,6 +56,31 @@ try {
     'file:///app/episode.mp4',
   ]);
   assert.deepEqual(getCompletedLocalFileUris(downloads, 'ios'), []);
+  assert.equal(buildExportFilename({
+    state: 'complete',
+    title: 'The Calm: Film',
+    baseTitle: 'The Calm: Film',
+    resolution: '1080',
+    audioVariantKey: 'english',
+    audioLabel: 'English',
+    sourceKind: 'fallback',
+    localUri: 'file:///app/original-title.mp4',
+  }), 'The_Calm_Film_1080p_English_Audio_Backup.mp4');
+  assert.equal(buildExportFilename({
+    state: 'complete',
+    title: 'Show S1 E2 · The Long Road · English · 720p',
+    baseTitle: 'Show S1 E2 · The Long Road',
+    seriesKey: 'show-1',
+    seriesTitle: 'Show',
+    season: 1,
+    episode: 2,
+    episodeTitle: 'The Long Road',
+    resolution: '720p',
+    audioVariantKey: 'auto',
+    sourceKind: 'moviebox',
+    localUri: 'file:///app/internal-name.mp4',
+  }), 'Show_S01E02_The_Long_Road_720p_MovieBox.mp4');
+  assert.equal(downloads[0].title, 'Movie', 'export naming must not alter the in-app download title');
 
   const screen = readFileSync(path.join(projectDir, 'components/DownloadsScreen.tsx'), 'utf8');
   const seriesScreen = readFileSync(path.join(projectDir, 'app/download-series.tsx'), 'utf8');
@@ -72,7 +98,9 @@ try {
   assert.match(seriesScreen, /testID="series-select-all"/);
   assert.match(seriesScreen, /testID=\{`series-select-\$\{item\.id\}`\}/);
   assert.match(sheet, /incompleteCount/);
-  assert.match(sheet, /cannot be shared yet/);
+  assert.match(sheet, /cannot be exported or shared yet/);
+  assert.match(sheet, /onExport: \(\) => void/);
+  assert.match(sheet, /testID="bulk-export-downloads"/);
   assert.match(sheet, /testID="confirm-delete-selected-downloads"/);
   assert.match(itemSheet, /testID="action-share-download"/);
   assert.match(store, /for\(const id of \[\.\.\.new Set\(ids\)\]\)/);

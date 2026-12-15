@@ -15,9 +15,9 @@ import MoreQuickPanel from '@/components/MoreQuickPanel';
 import { publishTourAnchor } from '@/lib/FirstRunTourAnchors';
 
 const tabItems = [
+  { route: 'downloads', href: '/(tabs)/downloads', label: 'Downloads', icon: 'download-outline' },
   { route: 'index', href: '/', label: 'Home', icon: 'home-outline' },
   { route: 'discover', href: '/(tabs)/discover', label: 'Explore', icon: 'compass-outline' },
-  { route: 'sports', href: '/(tabs)/sports', label: 'Sports', icon: 'trophy-outline' },
   { route: 'more', href: '', label: 'More', icon: 'ellipsis-horizontal-circle-outline' },
   { route: 'me', href: '/(tabs)/me', label: 'Me', icon: 'person-circle-outline' },
 ] as const;
@@ -141,11 +141,11 @@ function FloatingGlassBar({ state, navigation }: any) {
   const colors = useColors();
   const router = useRouter();
   const [moreOpen, setMoreOpen] = useState(false);
-  const selectedTab = ['index', 'discover', 'sports', 'me'].includes(currentRoute)
+  const selectedTab = ['downloads', 'index', 'discover', 'me'].includes(currentRoute)
     ? currentRoute
     : 'more';
 
-  const openDestination = (destination: 'downloads' | 'search' | 'pluto' | 'library' | 'discover') => {
+  const openDestination = (destination: 'search' | 'discover' | 'sports') => {
     setMoreOpen(false);
     const destinationExists = state.routes.some((route: any) => route.name === destination);
     if (!destinationExists) return;
@@ -198,7 +198,7 @@ function FloatingGlassBar({ state, navigation }: any) {
                 routeKey={route?.key || item.route}
                 label={item.label}
                 icon={item.icon}
-                focused={item.route === 'more' ? moreOpen || selectedTab === 'more' : selectedTab === item.route}
+              focused={item.route === 'more' ? moreOpen || selectedTab === 'more' : selectedTab === item.route}
                 navigation={navigation}
                 onSpecialPress={item.route === 'more' ? () => setMoreOpen((open) => !open) : undefined}
                 beforeNavigate={() => setMoreOpen(false)}

@@ -12,9 +12,10 @@ type Props = {
   onClose: () => void;
   onDelete: () => void;
   onShare: () => void;
+  onExport: () => void;
 };
 
-export default function DownloadSelectionSheet({ items, visible, onClose, onDelete, onShare }: Props) {
+export default function DownloadSelectionSheet({ items, visible, onClose, onDelete, onShare, onExport }: Props) {
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -101,10 +102,41 @@ export default function DownloadSelectionSheet({ items, visible, onClose, onDele
                   {items.length} selected
                 </Text>
                 <Text style={{ color: colors.mutedForeground, fontSize: 11, lineHeight: 16, marginTop: 4 }}>
-                  {shareableCount} completed file{shareableCount === 1 ? '' : 's'} ready to share
-                  {incompleteCount ? ` · ${incompleteCount} incomplete file${incompleteCount === 1 ? '' : 's'} cannot be shared yet` : ''}
+                  {shareableCount} completed file{shareableCount === 1 ? '' : 's'} ready to export or share
+                  {incompleteCount ? ` · ${incompleteCount} incomplete file${incompleteCount === 1 ? '' : 's'} cannot be exported or shared yet` : ''}
                 </Text>
               </View>
+              <Pressable
+                onPress={() => perform(onExport)}
+                disabled={shareableCount === 0}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: shareableCount === 0 }}
+                accessibilityLabel={`Export ${shareableCount} completed downloads`}
+                testID="bulk-export-downloads"
+                style={({ pressed }) => ({
+                  minHeight: 58,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  paddingHorizontal: 10,
+                  borderRadius: 15,
+                  opacity: shareableCount === 0 ? 0.42 : 1,
+                  backgroundColor: pressed ? colors.secondary : 'transparent',
+                })}
+              >
+                <View style={{ width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.secondary }}>
+                  <Ionicons name="download-outline" size={18} color={colors.foreground} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13 }}>
+                    Export completed files
+                  </Text>
+                  <Text style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 3 }}>
+                    Save selected videos to your Android library
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={colors.mutedForeground} />
+              </Pressable>
               <Pressable
                 onPress={() => perform(onShare)}
                 disabled={shareableCount === 0}

@@ -1614,6 +1614,8 @@ export default function Player() {
       audioVariantKey,
       audioLabel,
       resolution,
+      sourceKind: sourceStream?.sourceKind,
+      sourceLabel: sourceStream?.sourceKind === 'fallback' ? 'Backup' : 'MovieBox',
     };
     const audioSuffix = audioVariantKey === 'auto' ? '' : ` · ${audioLabel}`;
     try {

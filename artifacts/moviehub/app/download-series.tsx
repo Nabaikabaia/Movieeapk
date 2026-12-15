@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, NativeModules, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Sharing from 'expo-sharing';
@@ -28,7 +28,8 @@ import { userSafeErrorMessage } from '@/lib/userErrors';
 import { episodeBelongsToSeries, getEpisodeIdentity, sortEpisodesNumerically } from '@/lib/downloadEpisodes';
 import DownloadStartedSheet, { type DownloadStartedSummary } from '@/components/DownloadStartedSheet';
 import { DOWNLOADING_TAB_ROUTE } from '@/lib/downloadNavigation';
-import { getCompletedLocalFileUris, getCompletedLocalFileUri } from '@/lib/downloadSharing';
+import { getCompletedLocalFileUri } from '@/lib/downloadSharing';
+import { createDownloadExportCopy, removeDownloadExportCopy } from '@/lib/downloadExport';
 import { getSelectedDownloadItems, selectAllDownloadIds, toggleDownloadSelection } from '@/lib/downloadSelection';
 
 const bytesLabel = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -50,6 +51,7 @@ export default function DownloadSeriesScreen() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectionActionsVisible, setSelectionActionsVisible] = useState(false);
+  const longPressHandled = useRef(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
@@ -310,6 +312,8 @@ export default function DownloadSeriesScreen() {
               audioVariantKey: selectedAudioVariantKey,
               audioLabel: selectedAudioLabel,
               resolution: normalizeDownloadResolution(source.quality),
+              sourceKind: source.sourceKind,
+              sourceLabel: source.sourceKind === 'fallback' ? 'Backup' : 'MovieBox',
             },
             source.headers,
           );
@@ -406,30 +410,32 @@ export default function DownloadSeriesScreen() {
   };
 
   const shareEpisode = async (item: DownloadItem) => {
-    const uri = item.localUri || item.uri;
-    if (Platform.OS !== 'android' || item.state !== 'complete' || !uri) {
+    if (!getCompletedLocalFileUri(item, Platform.OS)) {
       Alert.alert('Sharing unavailable', 'Only completed downloads can be shared from Android.');
       return;
     }
+    let exportUri = '';
     try {
       if (!(await Sharing.isAvailableAsync())) {
         Alert.alert('Sharing unavailable', 'The Android share sheet is not available on this device.');
         return;
       }
-      await Sharing.shareAsync(uri, { dialogTitle: `Share ${item.title}`, mimeType: 'video/mp4' });
+      exportUri = await createDownloadExportCopy(item);
+      await Sharing.shareAsync(exportUri, { dialogTitle: `Share ${item.title}`, mimeType: 'video/mp4' });
     } catch (error) {
       Alert.alert('Could not share video', userSafeErrorMessage(error, 'Try again after checking device storage.'));
+    } finally {
+      if (exportUri) await removeDownloadExportCopy(exportUri).catch(() => undefined);
     }
   };
 
   const shareSelectedFiles = async () => {
-    const uris = getCompletedLocalFileUris(selectedItems, Platform.OS);
-    if (!uris.length) {
+    const shareableItems = selectedItems.filter((item) => !!getCompletedLocalFileUri(item, Platform.OS));
+    if (!shareableItems.length) {
       Alert.alert('Nothing ready to share', 'Only completed episodes with a saved video file can be shared.');
       return;
     }
-    const shareableItems = selectedItems.filter((item) => !!getCompletedLocalFileUri(item, Platform.OS));
-    if (uris.length === 1) {
+    if (shareableItems.length === 1) {
       await shareEpisode(shareableItems[0]);
       return;
     }
@@ -438,10 +444,57 @@ export default function DownloadSeriesScreen() {
       Alert.alert('Update needed', 'Sharing multiple episodes together requires the latest installed Android app.');
       return;
     }
+    const exportUris: string[] = [];
+    let chooserOpened = false;
     try {
-      await shareModule.shareFiles(uris, `Share ${uris.length} ${title} episodes`);
+      for (const item of shareableItems) exportUris.push(await createDownloadExportCopy(item));
+      await shareModule.shareFiles(exportUris, `Share ${exportUris.length} ${title} episodes`);
+      chooserOpened = true;
     } catch (error) {
       Alert.alert('Could not share episodes', userSafeErrorMessage(error, 'Try again after checking device storage.'));
+    } finally {
+      if (!chooserOpened) {
+        await Promise.all(exportUris.map((uri) => removeDownloadExportCopy(uri).catch(() => undefined)));
+      }
+    }
+  };
+
+  const exportEpisodesToDevice = async (itemsToExport: DownloadItem[]) => {
+    const exportable = itemsToExport.filter((item) => !!getCompletedLocalFileUri(item, Platform.OS));
+    if (!exportable.length) {
+      Alert.alert('Nothing ready to export', 'Only completed episodes with a saved video file can be exported.');
+      return;
+    }
+    let saved = 0;
+    let failed = 0;
+    for (const [index, item] of exportable.entries()) {
+      let exportUri = '';
+      try {
+        exportUri = await createDownloadExportCopy(item);
+        if (await saveToDevice(exportUri)) saved += 1;
+      } catch (error) {
+        if (error instanceof SaveToDevicePermissionError) {
+          const remainingItems = exportable.slice(index);
+          Alert.alert('Video library access needed', error.canAskAgain
+            ? 'Allow Moviehub to add videos to your Android library.'
+            : 'Allow video access in Android settings, then try again.',
+          [
+            { text: 'Not now', style: 'cancel' },
+            ...(error.canAskAgain ? [{ text: 'Try again', onPress: () => void exportEpisodesToDevice(remainingItems) }] : []),
+            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+          ]);
+          break;
+        }
+        failed += 1;
+      } finally {
+        if (exportUri) await removeDownloadExportCopy(exportUri).catch(() => undefined);
+      }
+    }
+    if (saved || failed) {
+      Alert.alert(
+        saved ? 'Export complete' : 'Export unavailable',
+        `${saved} of ${exportable.length} completed episode${exportable.length === 1 ? '' : 's'} saved to your device library${failed ? ` · ${failed} could not be exported` : ''}.`,
+      );
     }
   };
 
@@ -460,6 +513,26 @@ export default function DownloadSeriesScreen() {
     setSelectedIds((current) => toggleDownloadSelection(current, ids));
   };
 
+  const selectByLongPress = (ids: string[]) => {
+    setSelectionMode(true);
+    setSelectedIds((current) => current.length ? toggleDownloadSelection(current, ids) : [...new Set(ids)]);
+  };
+
+  const handleEpisodePress = (item: DownloadItem) => {
+    if (longPressHandled.current) {
+      longPressHandled.current = false;
+      return;
+    }
+    if (selectionMode) toggleSelectedItems([item.id]);
+    else play(item);
+  };
+
+  const handleEpisodeLongPress = (item: DownloadItem) => {
+    longPressHandled.current = true;
+    setTimeout(() => { longPressHandled.current = false; }, 1200);
+    selectByLongPress([item.id]);
+  };
+
   const selectAllEpisodes = () => {
     setSelectedIds((current) => selectAllDownloadIds(current, episodes.map((item) => item.id)));
   };
@@ -471,9 +544,11 @@ export default function DownloadSeriesScreen() {
   };
 
   const saveEpisodeToLibrary = async (item: DownloadItem) => {
+    let exportUri = '';
     try {
-      if (await saveToDevice(item.localUri || item.uri)) {
-        Alert.alert('Saved to device', 'This video is now in your Android video library.');
+      exportUri = await createDownloadExportCopy(item);
+      if (await saveToDevice(exportUri)) {
+        Alert.alert('Export complete', 'This video was added to your Android library with an export-friendly filename.');
       }
     } catch (error) {
       if (error instanceof SaveToDevicePermissionError) {
@@ -486,6 +561,8 @@ export default function DownloadSeriesScreen() {
           { text: 'Open Settings', onPress: () => void Linking.openSettings() },
         ]);
       } else Alert.alert('Could not save video', userSafeErrorMessage(error, 'Try again after checking device storage.'));
+    } finally {
+      if (exportUri) await removeDownloadExportCopy(exportUri).catch(() => undefined);
     }
   };
 
@@ -498,19 +575,7 @@ export default function DownloadSeriesScreen() {
           <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Back to downloads" testID="series-back" style={{ width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}>
             <Ionicons name="arrow-back" size={19} color={colors.foreground} />
           </Pressable>
-          {episodes.length ? (
-            <Pressable
-              onPress={() => selectionMode ? exitSelectionMode() : setSelectionMode(true)}
-              accessibilityRole="button"
-              accessibilityLabel={selectionMode ? 'Finish selecting episodes' : 'Select series downloads'}
-              testID="series-toggle-selection"
-              style={{ minHeight: 40, paddingHorizontal: 12, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: selectionMode ? colors.primary : colors.card, borderWidth: 1, borderColor: selectionMode ? colors.primary : colors.border }}
-            >
-              <Text style={{ color: selectionMode ? colors.primaryForeground : colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 11 }}>
-                {selectionMode ? 'Done' : 'Select'}
-              </Text>
-            </Pressable>
-          ) : null}
+          <View style={{ width: 42 }} />
         </View>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15, marginTop: 19 }}>
@@ -549,6 +614,9 @@ export default function DownloadSeriesScreen() {
               </Pressable>
               <Pressable onPress={() => setSelectedIds([])} accessibilityRole="button" accessibilityLabel="Clear selected episodes" testID="series-clear-selection" style={{ minHeight: 34, justifyContent: 'center', paddingHorizontal: 9 }}>
                 <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 10 }}>Clear</Text>
+              </Pressable>
+              <Pressable onPress={exitSelectionMode} accessibilityRole="button" accessibilityLabel="Finish selecting episodes" testID="series-toggle-selection" style={{ minHeight: 34, justifyContent: 'center', paddingHorizontal: 9 }}>
+                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_600SemiBold', fontSize: 10 }}>Done</Text>
               </Pressable>
             </View>
             <Pressable
@@ -665,7 +733,17 @@ export default function DownloadSeriesScreen() {
                             <Ionicons name={isSelected ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={isSelected ? colors.primary : colors.mutedForeground} />
                           </Pressable>
                         ) : null}
-                        <Pressable onPress={() => selectionMode ? toggleSelectedItems([item.id]) : play(item)} accessibilityRole={selectionMode ? 'checkbox' : 'button'} accessibilityState={selectionMode ? { checked: isSelected } : undefined} accessibilityLabel={selectionMode ? `${isSelected ? 'Deselect' : 'Select'} ${identity?.episodeTitle || item.title}` : `Play ${identity?.episodeTitle || item.title} offline`} testID={`series-play-${item.id}`} style={{ width: 65, height: 76, borderRadius: 11, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}>
+                        <Pressable
+                          onPress={() => handleEpisodePress(item)}
+                          onLongPress={() => handleEpisodeLongPress(item)}
+                          delayLongPress={350}
+                          accessibilityRole={selectionMode ? 'checkbox' : 'button'}
+                          accessibilityState={selectionMode ? { checked: isSelected } : undefined}
+                          accessibilityLabel={selectionMode ? `${isSelected ? 'Deselect' : 'Select'} ${identity?.episodeTitle || item.title}` : `Play ${identity?.episodeTitle || item.title} offline`}
+                          accessibilityHint="Press and hold to select this episode"
+                          testID={`series-play-${item.id}`}
+                          style={{ width: 65, height: 76, borderRadius: 11, overflow: 'hidden', backgroundColor: colors.secondary, alignItems: 'center', justifyContent: 'center' }}
+                        >
                           {item.posterUrl || posterUrl
                             ? <Image source={{ uri: item.posterUrl || posterUrl! }} contentFit="cover" cachePolicy="disk" style={{ width: '100%', height: '100%' }} />
                             : <Ionicons name="film-outline" size={22} color={colors.primary} />}
@@ -673,7 +751,17 @@ export default function DownloadSeriesScreen() {
                             <Ionicons name="play" size={11} color={colors.foreground} />
                           </View>
                         </Pressable>
-                        <View style={{ flex: 1, minWidth: 0 }}>
+                        <Pressable
+                          onPress={() => handleEpisodePress(item)}
+                          onLongPress={() => handleEpisodeLongPress(item)}
+                          delayLongPress={350}
+                          accessibilityRole={selectionMode ? 'checkbox' : 'button'}
+                          accessibilityState={selectionMode ? { checked: isSelected } : undefined}
+                          accessibilityLabel={selectionMode ? `${isSelected ? 'Deselect' : 'Select'} ${identity?.episodeTitle || item.title}` : `Play ${identity?.episodeTitle || item.title} offline`}
+                          accessibilityHint="Press and hold to select this episode"
+                          testID={`series-longpress-select-episode-${item.id}`}
+                          style={{ flex: 1, minWidth: 0 }}
+                        >
                           <Text style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>EPISODE {String(identity?.episode || 1).padStart(2, '0')}</Text>
                           <Text numberOfLines={2} style={{ color: colors.foreground, fontFamily: 'Outfit_600SemiBold', fontSize: 13, marginTop: 4 }}>{identity?.episodeTitle || item.title}</Text>
                           {variantLabels.length ? (
@@ -694,7 +782,7 @@ export default function DownloadSeriesScreen() {
                                         : `${bytesLabel(item.bytes)} downloaded`}
                             </Text>
                           </View>
-                        </View>
+                        </Pressable>
                         {!selectionMode && item.state === 'downloading' ? (
                           <Pressable onPress={() => void pause(item.id)} accessibilityRole="button" accessibilityLabel={`Pause ${identity?.episodeTitle || item.title}`} testID={`series-pause-${item.id}`} style={{ width: 35, height: 38, alignItems: 'center', justifyContent: 'center' }}>
                             <Ionicons name="pause-circle" size={25} color={colors.foreground} />
@@ -733,7 +821,7 @@ export default function DownloadSeriesScreen() {
         onDelete={(item) => void remove(item.id)}
         onCancel={(item) => void cancel(item.id)}
         onShare={(item) => void shareEpisode(item)}
-        onSave={(item) => void saveEpisodeToLibrary(item)}
+        onSave={Platform.OS === 'android' ? (item) => void saveEpisodeToLibrary(item) : undefined}
       />
       <DownloadSelectionSheet
         items={selectedItems}
@@ -741,6 +829,7 @@ export default function DownloadSeriesScreen() {
         onClose={() => setSelectionActionsVisible(false)}
         onDelete={() => void deleteSelectedFiles()}
         onShare={() => void shareSelectedFiles()}
+        onExport={() => void exportEpisodesToDevice(selectedItems)}
       />
       <DownloadStartedSheet
         summary={downloadStarted}
