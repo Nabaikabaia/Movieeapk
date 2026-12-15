@@ -87,6 +87,7 @@ try {
   const sheet = readFileSync(path.join(projectDir, 'components/DownloadSelectionSheet.tsx'), 'utf8');
   const itemSheet = readFileSync(path.join(projectDir, 'components/DownloadActionSheet.tsx'), 'utf8');
   const store = readFileSync(path.join(projectDir, 'lib/Downloads.tsx'), 'utf8');
+  const exportHelper = readFileSync(path.join(projectDir, 'lib/downloadExport.ts'), 'utf8');
   const native = readFileSync(path.join(projectDir, 'modules/download-foreground/android/src/main/java/online/nabees/moviehub/MoviehubDownloadShareModule.kt'), 'utf8');
   const plugin = readFileSync(path.join(projectDir, 'plugins/withDownloadForegroundService.js'), 'utf8');
   const sharePaths = readFileSync(path.join(projectDir, 'modules/download-foreground/android/src/main/res/xml/moviehub_download_share_paths.xml'), 'utf8');
@@ -102,7 +103,11 @@ try {
   assert.match(sheet, /onExport: \(\) => void/);
   assert.match(sheet, /testID="bulk-export-downloads"/);
   assert.match(sheet, /testID="confirm-delete-selected-downloads"/);
+  assert.match(sheet, /testID="keep-selected-downloads"/);
   assert.match(itemSheet, /testID="action-share-download"/);
+  assert.match(exportHelper, /reservedExportUris\.has\(targetUri\)/);
+  assert.match(exportHelper, /FS\.getInfoAsync\(targetUri\)/);
+  assert.match(exportHelper, /addCollisionSuffix\(filename, suffix\)/);
   assert.match(store, /for\(const id of \[\.\.\.new Set\(ids\)\]\)/);
   assert.match(store, /failures\.push\(id\)/);
   assert.match(screen, /shareModule\.shareFiles/);
@@ -116,7 +121,7 @@ try {
   assert.match(plugin, /moviehub_download_share_paths\.xml/);
   assert.match(sharePaths, /<files-path/);
 
-  console.log('Download selection checks passed: group selection, clear/select-all, completed-file filtering, single and multi-share wiring, and confirmed bulk deletion.');
+  console.log('Download selection checks passed: deliberate selection, export/share wiring, safe names and collisions, complete-file filtering, and confirmed deletion.');
 } finally {
   rmSync(tempDir, { recursive: true, force: true });
 }
