@@ -28,7 +28,8 @@
     "test:local-video-preview": "node scripts/test-local-video-preview.mjs",
     "test:player-buffering": "node scripts/test-player-buffering.mjs",
     "test:apk-verifier": "node scripts/test-android-apk-verifier.mjs",
-    "test:user-settings-sync": "node --experimental-strip-types scripts/test-user-settings-sync.mjs"
+    "test:user-settings-sync": "node --experimental-strip-types scripts/test-user-settings-sync.mjs",
+    "test:novels": "node --experimental-strip-types scripts/test-novels.mjs"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

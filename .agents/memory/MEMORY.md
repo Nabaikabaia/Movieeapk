@@ -7,3 +7,4 @@
 - [Expo deep-link screenshots](expo-preview-deep-links.md) — wait for an unvisited route to finish bundling before judging its first preview screenshot.
 - [React Native Android module compatibility](react-native-android-modules.md) — keep custom Kotlin bridges aligned with RN 0.88 APIs and declare Expo config-plugin imports directly.
 - [MovieBox fallback policy](moviebox-source-fallback.md) — call MovieBox first; use service fallbacks only for regional blocks or empty streams, in API2→API1 order.
+- [Novel API response shapes](novel-api-response-shapes.md) — genre labels may use `name`, and chapter responses can omit `pager`; guard both and verify completeness.

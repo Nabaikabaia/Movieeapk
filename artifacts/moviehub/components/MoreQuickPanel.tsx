@@ -20,7 +20,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 
-type Destination = 'search' | 'discover' | 'sports';
+type Destination = 'search' | 'discover' | 'sports' | 'novels';
 
 type MoreQuickPanelProps = {
   visible: boolean;
@@ -37,6 +37,7 @@ const QUICK_LINKS: Array<{
   { destination: 'search', label: 'Search', detail: 'Find your next watch', icon: 'search-outline' },
   { destination: 'discover', label: 'Genres', detail: 'Browse by genre', icon: 'list-outline' },
   { destination: 'sports', label: 'Sports', detail: 'Live and upcoming', icon: 'trophy-outline' },
+  { destination: 'novels', label: 'Novels', detail: 'Read online or offline', icon: 'book-outline' },
 ];
 
 export default function MoreQuickPanel({ visible, onClose, onNavigate }: MoreQuickPanelProps) {
@@ -130,7 +131,7 @@ export default function MoreQuickPanel({ visible, onClose, onNavigate }: MoreQui
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13 }}>
             <View>
               <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 19 }}>More to explore</Text>
-                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, marginTop: 2 }}>Search, sports and shortcuts.</Text>
+                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, marginTop: 2 }}>Search, sports, novels and shortcuts.</Text>
             </View>
             <Pressable
               onPress={onClose}
