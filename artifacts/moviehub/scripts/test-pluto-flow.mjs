@@ -338,6 +338,20 @@ try {
     'the live player should verify the channel before playback');
   assert.match(player, /setPlutoRetry\(\(attempt\) => attempt \+ 1\)/,
     'retrying a failed live stream should request a fresh feed');
+  assert.match(player, /refreshPlaybackLink[\s\S]*?PLUTO_LINK_REFRESH_INTERVAL_MS/,
+    'the player should refresh stream links in the background while playing');
+  const refreshEffect = player.match(/const refreshPlaybackLink = async \(\) => \{([\s\S]*?)const timer = setInterval/);
+  assert.ok(refreshEffect, 'the player should have a dedicated background refresh callback');
+  assert.doesNotMatch(refreshEffect[1], /setUrl\(/,
+    'background URL refreshes must not replace or restart a healthy stream');
+  assert.match(player, /getFreshPlutoPlaybackUrl\(plutoLatestPlaybackRef\.current\)/,
+    'real recovery should use a recently refreshed URL before requesting another one');
+  assert.match(player, /PLUTO_MAX_RECOVERY_ATTEMPTS/,
+    'failed stream recovery should stop after a bounded number of attempts');
+  assert.match(player, /plutoRetryAttemptsRef\.current >= PLUTO_MAX_RECOVERY_ATTEMPTS/,
+    'recovery should stop retrying when the configured attempt limit is reached');
+  assert.match(player, /This live channel stopped responding\. Try again or choose another channel\./,
+    'exhausted recovery should show clear guidance without exposing provider details');
   assert.match(player, /queuePlutoReconnectRef\.current\(\)/,
     'Pluto player errors and stalls should start a silent reconnect');
   assert.match(player, /getPluto\(\)/,

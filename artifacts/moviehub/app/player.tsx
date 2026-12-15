@@ -34,7 +34,13 @@ import { getPluto, getStreams, getSubtitles, Movie, verifyPluto, type Stream } f
 import { getPlutoChannelKey, getPlutoPlaybackTarget } from '@/lib/plutoChannelFavorites';
 import { userSafeErrorMessage } from '@/lib/userErrors';
 import { shouldShowBufferingIndicator } from '@/lib/playerBuffering';
-import { getPlutoRetryDelay, shouldRetryPlutoPlayback } from '@/lib/plutoPlaybackRecovery';
+import {
+  getFreshPlutoPlaybackUrl,
+  getPlutoRetryDelay,
+  PLUTO_LINK_REFRESH_INTERVAL_MS,
+  PLUTO_MAX_RECOVERY_ATTEMPTS,
+  shouldRetryPlutoPlayback,
+} from '@/lib/plutoPlaybackRecovery';
 import { useDownloads } from '@/lib/Downloads';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -357,6 +363,9 @@ export default function Player() {
   const plutoRetryAttemptsRef = useRef(0);
   const plutoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const plutoVerifyInFlightRef = useRef(false);
+  const plutoBackgroundRefreshInFlightRef = useRef(false);
+  const plutoLatestPlaybackRef = useRef<{ url: string; refreshedAt: number } | null>(null);
+  const plutoFailedUrlRef = useRef('');
   const plutoLastProgressAtRef = useRef(Date.now());
   const plutoLastPositionRef = useRef(0);
   const plutoHealthySinceRef = useRef(0);
@@ -434,9 +443,15 @@ export default function Player() {
       plutoRetryTimerRef.current = undefined;
     }
     if (plutoRetryTimerRef.current || plutoVerifyInFlightRef.current) return;
+    if (plutoRetryAttemptsRef.current >= PLUTO_MAX_RECOVERY_ATTEMPTS) {
+      setPlutoReconnecting(false);
+      setFailure('This live channel stopped responding. Try again or choose another channel.');
+      return;
+    }
     const attempt = ++plutoRetryAttemptsRef.current;
     setFailure('');
     setPlutoReconnecting(true);
+    plutoFailedUrlRef.current = activeUrlRef.current;
     setUrl('');
     plutoLastProgressAtRef.current = Date.now();
     plutoLastPositionRef.current = 0;
@@ -513,9 +528,12 @@ export default function Player() {
     let cancelled = false;
     plutoVerifyInFlightRef.current = true;
     setPlutoReconnecting(true);
-    void resolveLatestPlutoPlayback()
+    const cachedUrl = getFreshPlutoPlaybackUrl(plutoLatestPlaybackRef.current);
+    const prefetchedUrl = cachedUrl && cachedUrl !== plutoFailedUrlRef.current ? cachedUrl : undefined;
+    void (prefetchedUrl ? Promise.resolve(prefetchedUrl) : resolveLatestPlutoPlayback())
       .then((streamUrl) => {
         if (cancelled) return;
+        plutoLatestPlaybackRef.current = { url: streamUrl, refreshedAt: Date.now() };
         setUrl(streamUrl);
         setFailure('');
         setPlutoReconnecting(false);
@@ -536,6 +554,30 @@ export default function Player() {
       plutoVerifyInFlightRef.current = false;
     };
   }, [isPluto, params.channelId, params.channelKey, params.channelName, params.url, initialUrl, title, plutoRetry]);
+
+  useEffect(() => {
+    if (!isPluto || !url || !playing || plutoManuallyPausedRef.current) return undefined;
+    let cancelled = false;
+    const refreshPlaybackLink = async () => {
+      if (plutoBackgroundRefreshInFlightRef.current || plutoVerifyInFlightRef.current) return;
+      plutoBackgroundRefreshInFlightRef.current = true;
+      try {
+        const freshUrl = await resolveLatestPlutoPlayback();
+        if (!cancelled && freshUrl) {
+          plutoLatestPlaybackRef.current = { url: freshUrl, refreshedAt: Date.now() };
+        }
+      } catch {
+        // Keep the current stream playing; a background refresh failure is not a playback failure.
+      } finally {
+        plutoBackgroundRefreshInFlightRef.current = false;
+      }
+    };
+    const timer = setInterval(() => { void refreshPlaybackLink(); }, PLUTO_LINK_REFRESH_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isPluto, url, playing, params.channelId, params.channelKey, params.channelName, params.url, initialUrl, title]);
 
   const player = useVideoPlayer(url && !isSportsEmbed && !isPlutoHlsWeb ? playerSource(url) : null, (instance) => {
     instance.loop = false;

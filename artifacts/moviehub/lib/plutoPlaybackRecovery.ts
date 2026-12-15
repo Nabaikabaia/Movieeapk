@@ -5,9 +5,21 @@ export type PlutoPlaybackHealth = {
   elapsedSinceProgressMs: number;
 };
 
-export const PLUTO_STALL_TIMEOUT_MS = 18_000;
+export const PLUTO_STALL_TIMEOUT_MS = 45_000;
 export const PLUTO_STARTUP_TIMEOUT_MS = 22_000;
 export const PLUTO_MAX_RETRY_DELAY_MS = 30_000;
+export const PLUTO_LINK_REFRESH_INTERVAL_MS = 90_000;
+export const PLUTO_MAX_RECOVERY_ATTEMPTS = 4;
+
+export function getFreshPlutoPlaybackUrl(
+  cached: { url: string; refreshedAt: number } | null,
+  now = Date.now(),
+  maxAgeMs = PLUTO_LINK_REFRESH_INTERVAL_MS * 2,
+): string | undefined {
+  if (!cached?.url) return undefined;
+  const ageMs = now - cached.refreshedAt;
+  return ageMs >= 0 && ageMs <= maxAgeMs ? cached.url : undefined;
+}
 
 export function getPlutoRetryDelay(attempt: number): number {
   const safeAttempt = Math.max(1, Math.floor(attempt));
