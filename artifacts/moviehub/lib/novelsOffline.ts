@@ -69,6 +69,7 @@ export interface NovelReaderSettings {
 }
 
 const READER_SETTINGS_KEY = 'moviehub-novel-reader-settings-v1';
+const READING_PROGRESS_KEY = 'moviehub-novel-reading-progress-v1';
 export const DEFAULT_NOVEL_READER_SETTINGS: NovelReaderSettings = {
   theme: 'dark',
   font: 'serif',
@@ -76,12 +77,65 @@ export const DEFAULT_NOVEL_READER_SETTINGS: NovelReaderSettings = {
   lineHeight: 1.8,
 };
 
+export interface NovelReadingProgress {
+  novelId: string;
+  chapterId: string;
+  seq: number;
+  chapterTitle: string;
+  novelTitle: string;
+  detailPath: string;
+  scrollY: number;
+  updatedAt: number;
+}
+
+let readingProgressWriteQueue: Promise<void> = Promise.resolve();
+
 export const listOfflineNovels = (): Promise<SavedNovel[]> => repository.list();
 export const getOfflineNovelByDetailPath = (detailPath: string) => repository.getByDetailPath(detailPath);
 export const getOfflineNovelById = (novelId: string) => repository.getByNovelId(novelId);
 export const getOfflineChapter = (chapterId: string) => repository.getChapter(chapterId);
 export const saveOfflineNovelChapter = repository.saveChapter;
 export const removeOfflineNovel = (novelId: string) => repository.removeNovel(novelId);
+
+export async function listNovelReadingProgress(): Promise<NovelReadingProgress[]> {
+  try {
+    const raw = await AsyncStorage.getItem(READING_PROGRESS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is NovelReadingProgress => (
+      item
+      && typeof item.novelId === 'string'
+      && typeof item.chapterId === 'string'
+      && Number.isFinite(item.seq)
+      && Number.isFinite(item.scrollY)
+    ));
+  } catch {
+    return [];
+  }
+}
+
+export async function getNovelReadingProgress(novelId: string): Promise<NovelReadingProgress | undefined> {
+  return (await listNovelReadingProgress()).find((item) => item.novelId === novelId);
+}
+
+export async function saveNovelReadingProgress(progress: NovelReadingProgress): Promise<void> {
+  if (!progress.novelId || !progress.chapterId) return;
+  const write = readingProgressWriteQueue.catch(() => undefined).then(async () => {
+    const current = await listNovelReadingProgress();
+    const next: NovelReadingProgress = {
+      ...progress,
+      seq: Math.max(1, Math.floor(progress.seq) || 1),
+      scrollY: Math.max(0, progress.scrollY),
+      updatedAt: Date.now(),
+    };
+    await AsyncStorage.setItem(
+      READING_PROGRESS_KEY,
+      JSON.stringify([next, ...current.filter((item) => item.novelId !== progress.novelId)]),
+    );
+  });
+  readingProgressWriteQueue = write.catch(() => undefined);
+  await write;
+}
 
 export async function loadNovelReaderSettings(): Promise<NovelReaderSettings> {
   try {

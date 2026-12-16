@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -22,6 +22,8 @@ import {
   getOfflineNovelById,
   loadNovelReaderSettings,
   saveNovelReaderSettings,
+  getNovelReadingProgress,
+  saveNovelReadingProgress,
   saveOfflineNovelChapter,
   type NovelReaderFont,
   type NovelReaderSettings,
@@ -79,12 +81,14 @@ export default function NovelReaderScreen() {
     novelTitle?: string | string[];
     detailPath?: string | string[];
     seq?: string | string[];
+    resume?: string | string[];
   }>();
   const chapterId = firstParam(params.chapterId);
   const requestedNovelId = firstParam(params.novelId);
   const requestedNovelTitle = firstParam(params.novelTitle);
   const detailPath = firstParam(params.detailPath);
   const requestedSequence = Number(firstParam(params.seq)) || 1;
+  const resumeOnOpen = firstParam(params.resume) === '1';
   const [settings, setSettings] = useState<NovelReaderSettings>(DEFAULT_NOVEL_READER_SETTINGS);
   const [settingsReady, setSettingsReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -92,6 +96,11 @@ export default function NovelReaderScreen() {
   const [contentHeight, setContentHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [saveNotice, setSaveNotice] = useState('');
+  const [resumeReady, setResumeReady] = useState(false);
+  const [savedProgress, setSavedProgress] = useState<{ chapterId: string; scrollY: number } | null>(null);
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const scrollSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestScrollY = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -122,6 +131,7 @@ export default function NovelReaderScreen() {
   const chapter = chapterQuery.data;
   const novelId = String(chapter?.novelId || requestedNovelId);
   const sequence = Number(chapter?.seq) || requestedSequence;
+  const resolvedNovelId = String(chapter?.novelId || requestedNovelId);
   const currentPage = Math.max(1, Math.ceil(sequence / CHAPTER_PAGE_SIZE));
 
   const pageQuery = useQuery({
@@ -189,8 +199,53 @@ export default function NovelReaderScreen() {
     ? Math.max(0, Math.min(100, (scrollProgress / (contentHeight - viewportHeight)) * 100))
     : 0;
 
-  const navigateChapter = (target?: NovelChapter) => {
+  useEffect(() => {
+    let active = true;
+    setResumeReady(!resumeOnOpen);
+    setSavedProgress(null);
+    if (resumeOnOpen && resolvedNovelId) {
+      void getNovelReadingProgress(resolvedNovelId).then((saved) => {
+        if (!active) return;
+        setSavedProgress(saved ? { chapterId: saved.chapterId, scrollY: saved.scrollY } : null);
+        setResumeReady(true);
+      });
+    }
+    return () => { active = false; };
+  }, [chapterId, resolvedNovelId, resumeOnOpen]);
+
+  const persistReadingPosition = (scrollY: number) => {
+    if (!chapter || !resolvedNovelId) return Promise.resolve();
+    return saveNovelReadingProgress({
+      novelId: resolvedNovelId,
+      chapterId: chapter.chapterId,
+      seq: sequence,
+      chapterTitle,
+      novelTitle: requestedNovelTitle || 'Novel',
+      detailPath,
+      scrollY,
+      updatedAt: Date.now(),
+    }).catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!chapter || !resumeReady) return;
+    const initialScroll = savedProgress?.chapterId === chapterId ? savedProgress.scrollY : 0;
+    latestScrollY.current = initialScroll;
+    if (initialScroll > 0) requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: initialScroll, animated: false }));
+  }, [chapter, chapterId, resumeReady, savedProgress]);
+
+  useEffect(() => () => {
+    if (scrollSaveTimer.current) clearTimeout(scrollSaveTimer.current);
+    if (chapter) void persistReadingPosition(latestScrollY.current);
+  }, [chapterId, chapter, resolvedNovelId]);
+
+  const navigateChapter = async (target?: NovelChapter) => {
     if (!target) return;
+    if (scrollSaveTimer.current) {
+      clearTimeout(scrollSaveTimer.current);
+      scrollSaveTimer.current = null;
+    }
+    await persistReadingPosition(latestScrollY.current);
     router.replace({
       pathname: '/novel-reader/[chapterId]',
       params: {
@@ -199,9 +254,11 @@ export default function NovelReaderScreen() {
         novelTitle: requestedNovelTitle,
         detailPath,
         seq: String(target.seq),
+        resume: '0',
       },
     } as never);
     setScrollProgress(0);
+    latestScrollY.current = 0;
   };
 
   const saveCurrentChapter = async () => {
@@ -281,10 +338,25 @@ export default function NovelReaderScreen() {
       ) : null}
 
       <ScrollView
+        ref={scrollRef}
         key={chapterId}
+        scrollEnabled={resumeReady}
         contentContainerStyle={{ paddingHorizontal: 22, paddingTop: 26, paddingBottom: insets.bottom + 40 }}
-        onScroll={(event) => setScrollProgress(event.nativeEvent.contentOffset.y)}
-        onContentSizeChange={(_, height) => setContentHeight(height)}
+        onScroll={(event) => {
+          const y = Math.max(0, event.nativeEvent.contentOffset.y);
+          latestScrollY.current = y;
+          setScrollProgress(y);
+          if (resumeReady && chapter) {
+            if (scrollSaveTimer.current) clearTimeout(scrollSaveTimer.current);
+            scrollSaveTimer.current = setTimeout(() => void persistReadingPosition(y), 700);
+          }
+        }}
+        onContentSizeChange={(_, height) => {
+          setContentHeight(height);
+          if (resumeReady && savedProgress?.chapterId === chapterId && savedProgress.scrollY > 0) {
+            requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: savedProgress.scrollY, animated: false }));
+          }
+        }}
         onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
         scrollEventThrottle={100}
       >
@@ -311,8 +383,8 @@ export default function NovelReaderScreen() {
           {chapter.totalWords ? `${chapter.totalWords.toLocaleString()} words` : 'End of chapter'}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-          <ReaderNavigationButton label="Previous" icon="chevron-back" disabled={!previousChapter} onPress={() => navigateChapter(previousChapter)} />
-          <ReaderNavigationButton label="Next chapter" icon="chevron-forward" disabled={!nextChapter} onPress={() => navigateChapter(nextChapter)} primary />
+          <ReaderNavigationButton label="Previous" icon="chevron-back" disabled={!previousChapter} onPress={() => void navigateChapter(previousChapter)} />
+          <ReaderNavigationButton label="Next chapter" icon="chevron-forward" disabled={!nextChapter} onPress={() => void navigateChapter(nextChapter)} primary />
         </View>
         {!previousChapter && !nextChapter ? (
           <Text style={{ color: palette.muted, textAlign: 'center', fontSize: 9, marginTop: 10 }}>Chapter navigation will appear when the chapter list is available.</Text>

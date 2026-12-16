@@ -8,3 +8,4 @@
 - [React Native Android module compatibility](react-native-android-modules.md) — keep custom Kotlin bridges aligned with RN 0.88 APIs and declare Expo config-plugin imports directly.
 - [MovieBox fallback policy](moviebox-source-fallback.md) — call MovieBox first; use service fallbacks only for regional blocks or empty streams, in API2→API1 order.
 - [Novel API response shapes](novel-api-response-shapes.md) — genre labels may use `name`, and chapter responses can omit `pager`; guard both and verify completeness.
+- [Novel reading progress](novel-reading-progress.md) — keep per-novel reading position separate from downloaded chapter storage.

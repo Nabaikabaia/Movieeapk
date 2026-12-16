@@ -20,7 +20,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
 
-type Destination = 'search' | 'discover' | 'sports' | 'novels';
+type Destination = 'discover' | 'sports' | 'novels';
 
 type MoreQuickPanelProps = {
   visible: boolean;
@@ -34,7 +34,6 @@ const QUICK_LINKS: Array<{
   detail: string;
   icon: keyof typeof Ionicons.glyphMap;
 }> = [
-  { destination: 'search', label: 'Search', detail: 'Find your next watch', icon: 'search-outline' },
   { destination: 'discover', label: 'Genres', detail: 'Browse by genre', icon: 'list-outline' },
   { destination: 'sports', label: 'Sports', detail: 'Live and upcoming', icon: 'trophy-outline' },
   { destination: 'novels', label: 'Novels', detail: 'Read online or offline', icon: 'book-outline' },
@@ -131,7 +130,7 @@ export default function MoreQuickPanel({ visible, onClose, onNavigate }: MoreQui
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13 }}>
             <View>
               <Text style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 19 }}>More to explore</Text>
-                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, marginTop: 2 }}>Search, sports, novels and shortcuts.</Text>
+                <Text style={{ color: colors.mutedForeground, fontFamily: 'Outfit_400Regular', fontSize: 11, marginTop: 2 }}>Browse genres, sports, novels and shortcuts.</Text>
             </View>
             <Pressable
               onPress={onClose}
@@ -155,7 +154,7 @@ export default function MoreQuickPanel({ visible, onClose, onNavigate }: MoreQui
                 accessibilityLabel={`${item.label}. ${item.detail}`}
                 testID={`more-quick-${item.destination}`}
                 style={({ pressed }) => ({
-                  width: '48%',
+                  width: QUICK_LINKS.length % 2 === 1 && index === QUICK_LINKS.length - 1 ? '100%' : '48%',
                   minHeight: 52,
                   flexDirection: 'row',
                   alignItems: 'center',

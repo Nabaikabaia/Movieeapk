@@ -15,9 +15,9 @@ import MoreQuickPanel from '@/components/MoreQuickPanel';
 import { publishTourAnchor } from '@/lib/FirstRunTourAnchors';
 
 const tabItems = [
-  { route: 'downloads', href: '/(tabs)/downloads', label: 'Downloads', icon: 'download-outline' },
   { route: 'index', href: '/', label: 'Home', icon: 'home-outline' },
   { route: 'discover', href: '/(tabs)/discover', label: 'Explore', icon: 'compass-outline' },
+  { route: 'downloads', href: '/(tabs)/downloads', label: 'Downloads', icon: 'download-outline' },
   { route: 'more', href: '', label: 'More', icon: 'ellipsis-horizontal-circle-outline' },
   { route: 'me', href: '/(tabs)/me', label: 'Me', icon: 'person-circle-outline' },
 ] as const;
@@ -145,7 +145,7 @@ function FloatingGlassBar({ state, navigation }: any) {
     ? currentRoute
     : 'more';
 
-  const openDestination = (destination: 'search' | 'discover' | 'sports' | 'novels') => {
+  const openDestination = (destination: 'discover' | 'sports' | 'novels') => {
     setMoreOpen(false);
     const destinationExists = state.routes.some((route: any) => route.name === destination);
     if (!destinationExists) return;

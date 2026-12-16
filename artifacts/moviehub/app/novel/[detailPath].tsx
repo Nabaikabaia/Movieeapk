@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -11,7 +11,7 @@ import {
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColors } from '@/hooks/useColors';
@@ -19,6 +19,7 @@ import { novelsApi, type Novel, type NovelChapter, type NovelChapterContent } fr
 import {
   getOfflineNovelByDetailPath,
   getOfflineNovelById,
+  getNovelReadingProgress,
   listOfflineNovels,
   removeOfflineNovel,
   saveOfflineNovelChapter,
@@ -125,6 +126,16 @@ export default function NovelDetailsScreen() {
     staleTime: 0,
   });
   const savedNovel = offlineQuery.data?.find((item) => item.novel.novelId === novel?.novelId);
+  const readingProgressQuery = useQuery({
+    queryKey: ['novels', 'reading-progress', novel?.novelId],
+    queryFn: () => getNovelReadingProgress(String(novel!.novelId)),
+    enabled: !!novel?.novelId,
+    staleTime: 0,
+  });
+  useFocusEffect(useCallback(() => {
+    void readingProgressQuery.refetch();
+  }, [readingProgressQuery.refetch]));
+  const readingProgress = readingProgressQuery.data;
   const savedChapterIds = useMemo(() => new Set(savedNovel?.chapters.map((chapter) => chapter.chapterId) || []), [savedNovel?.chapters]);
 
   const chaptersQuery = useInfiniteQuery({
@@ -177,6 +188,20 @@ export default function NovelDetailsScreen() {
       seq: String(chapter.seq),
     },
   } as never);
+  const continueReading = () => {
+    if (!readingProgress) return;
+    router.push({
+      pathname: '/novel-reader/[chapterId]',
+      params: {
+        chapterId: readingProgress.chapterId,
+        novelId: readingProgress.novelId,
+        novelTitle: readingProgress.novelTitle || novel?.title || '',
+        detailPath: readingProgress.detailPath || detailPath,
+        seq: String(readingProgress.seq),
+        resume: '1',
+      },
+    } as never);
+  };
 
   const toggleChapterSelection = (chapterId: string) => {
     setSelectedChapterIds((current) => {
@@ -313,6 +338,17 @@ export default function NovelDetailsScreen() {
         </View>
 
         <View style={{ paddingHorizontal: 18 }}>
+          {readingProgress ? (
+            <Pressable
+              onPress={continueReading}
+              accessibilityRole="button"
+              testID="novel-continue-reading"
+              style={({ pressed }) => ({ height: 42, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 7, borderRadius: 14, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.card, opacity: pressed ? 0.78 : 1, marginBottom: 8 })}
+            >
+              <Ionicons name="play" size={15} color={colors.primary} />
+              <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: 'Outfit_700Bold', fontSize: 10 }}>Continue reading · Chapter {readingProgress.seq}</Text>
+            </Pressable>
+          ) : null}
           <View style={{ flexDirection: 'row', gap: 9, marginTop: 3 }}>
             <Pressable
               onPress={() => chapters[0] && openReader(chapters[0])}

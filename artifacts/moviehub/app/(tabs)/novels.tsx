@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -10,7 +10,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -21,7 +21,7 @@ import {
   type Novel,
   type NovelListResponse,
 } from '@/lib/novelsApi';
-import { listOfflineNovels } from '@/lib/novelsOffline';
+import { listNovelReadingProgress, listOfflineNovels } from '@/lib/novelsOffline';
 import { NovelEmpty, NovelError, NovelLoading, NovelPoster, NovelRail } from '@/components/novels/NovelComponents';
 
 const PAGE_SIZE = 12;
@@ -116,6 +116,14 @@ export default function NovelsScreen() {
     queryFn: listOfflineNovels,
     staleTime: 0,
   });
+  const readingProgressQuery = useQuery({
+    queryKey: ['novels', 'reading-progress'],
+    queryFn: listNovelReadingProgress,
+    staleTime: 0,
+  });
+  useFocusEffect(useCallback(() => {
+    void readingProgressQuery.refetch();
+  }, [readingProgressQuery.refetch]));
 
   const featuredNovels = useMemo(
     () => uniqueNovels(featuredQuery.data?.pages.flatMap((page) => page.contentList || []) || []),
@@ -134,6 +142,21 @@ export default function NovelsScreen() {
     pathname: '/novel/[detailPath]',
     params: { detailPath: novel.detailPath },
   } as never);
+  const continueReading = (novelId: string) => {
+    const saved = readingProgressQuery.data?.find((item) => item.novelId === novelId);
+    if (!saved) return;
+    router.push({
+      pathname: '/novel-reader/[chapterId]',
+      params: {
+        chapterId: saved.chapterId,
+        novelId: saved.novelId,
+        novelTitle: saved.novelTitle,
+        detailPath: saved.detailPath,
+        seq: String(saved.seq),
+        resume: '1',
+      },
+    } as never);
+  };
   const refresh = async () => {
     await Promise.all([
       healthQuery.refetch(),
@@ -217,27 +240,41 @@ export default function NovelsScreen() {
           ) : null}
           <View style={{ paddingHorizontal: 18 }}>
             {offlineQuery.data?.map((item) => (
-              <Pressable
+              <View
                 key={item.novel.novelId}
-                onPress={() => openNovel(item.novel)}
-                accessibilityRole="button"
                 testID={`offline-novel-${item.novel.novelId}`}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 9, marginTop: 9, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, opacity: pressed ? 0.78 : 1 })}
+                style={{ padding: 9, marginTop: 9, borderRadius: 16, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border }}
               >
-                {item.novel.cover?.url ? (
-                  <Image source={{ uri: item.novel.cover.url }} contentFit="cover" cachePolicy="disk" style={{ width: 62, height: 82, borderRadius: 11, backgroundColor: colors.secondary }} />
-                ) : (
-                  <View style={{ width: 62, height: 82, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.secondary }}>
-                    <Ionicons name="book-outline" size={23} color={colors.mutedForeground} />
+                <Pressable
+                  onPress={() => openNovel(item.novel)}
+                  accessibilityRole="button"
+                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 82, opacity: pressed ? 0.78 : 1 })}
+                >
+                  {item.novel.cover?.url ? (
+                    <Image source={{ uri: item.novel.cover.url }} contentFit="cover" cachePolicy="disk" style={{ width: 62, height: 82, borderRadius: 11, backgroundColor: colors.secondary }} />
+                  ) : (
+                    <View style={{ width: 62, height: 82, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.secondary }}>
+                      <Ionicons name="book-outline" size={23} color={colors.mutedForeground} />
+                    </View>
+                  )}
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={2} style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 13 }}>{item.novel.title}</Text>
+                    <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 4 }}>{item.novel.author || 'Nabees Reads'}</Text>
+                    <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 10, marginTop: 8 }}>{item.chapters.length} {item.chapters.length === 1 ? 'chapter' : 'chapters'} saved</Text>
                   </View>
-                )}
-                <View style={{ flex: 1 }}>
-                  <Text numberOfLines={2} style={{ color: colors.foreground, fontFamily: 'Outfit_700Bold', fontSize: 13 }}>{item.novel.title}</Text>
-                  <Text numberOfLines={1} style={{ color: colors.mutedForeground, fontSize: 10, marginTop: 4 }}>{item.novel.author || 'Nabees Reads'}</Text>
-                  <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 10, marginTop: 8 }}>{item.chapters.length} {item.chapters.length === 1 ? 'chapter' : 'chapters'} saved</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={17} color={colors.mutedForeground} />
-              </Pressable>
+                  <Ionicons name="chevron-forward" size={17} color={colors.mutedForeground} />
+                </Pressable>
+                {readingProgressQuery.data?.some((progress) => progress.novelId === item.novel.novelId) ? (
+                  <Pressable
+                    onPress={() => continueReading(item.novel.novelId)}
+                    accessibilityRole="button"
+                    testID={`continue-novel-${item.novel.novelId}`}
+                    style={{ alignSelf: 'flex-start', marginLeft: 74, marginTop: 7, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 10, backgroundColor: 'rgba(228,17,17,.12)' }}
+                  >
+                    <Text style={{ color: colors.primary, fontFamily: 'Outfit_600SemiBold', fontSize: 9 }}>Continue reading</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ))}
           </View>
         </ScrollView>

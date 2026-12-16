@@ -42,6 +42,12 @@ assert.match(detail, /Save \{selectedChapterIds\.size \|\| ''\} selected/);
 assert.match(reader, /getOfflineChapter\(chapterId\)/);
 assert.match(reader, /loadNovelReaderSettings/);
 assert.match(reader, /saveNovelReaderSettings/);
+assert.match(offlineStorage, /saveNovelReadingProgress/);
+assert.match(offlineStorage, /getNovelReadingProgress/);
+assert.match(reader, /persistReadingPosition/);
+assert.match(reader, /savedProgress\.scrollY/);
+assert.match(detail, /novel-continue-reading/);
+assert.match(discovery, /continue-novel-/);
 assert.match(reader, /Chapter unavailable/);
 assert.doesNotMatch(discovery, /Damaged Like Us|chapter 1|sample novel/i, 'discovery must not ship sample story content');
 
