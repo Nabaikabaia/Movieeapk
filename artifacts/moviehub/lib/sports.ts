@@ -141,6 +141,14 @@ function asArray(value: unknown): ApiObject[] {
   return Array.isArray(value) ? value.map(asObject) : [];
 }
 
+function firstPopulated(...values: unknown[]): unknown {
+  return values.find((value) => {
+    if (Array.isArray(value)) return value.length > 0;
+    if (typeof value === 'string') return value.trim().length > 0;
+    return value !== null && value !== undefined;
+  }) ?? values[0];
+}
+
 function asText(value: unknown, fallback = ''): string {
   return value === null || value === undefined ? fallback : String(value);
 }
@@ -458,7 +466,100 @@ function mapChannels(value: unknown, resolution: unknown): SportsStream[] {
     .filter((channel): channel is SportsStream => !!channel);
 }
 
+const SPORT808_STAT_NAMES: Record<number, string> = {
+  0: 'Kick-off',
+  1: 'First corner',
+  2: 'First yellow card',
+  3: 'Shots',
+  4: 'Shots on target',
+  5: 'Fouls',
+  6: 'Corner kicks',
+  7: 'Corner kicks (extra time)',
+  8: 'Free kicks',
+  9: 'Offsides',
+  10: 'Own goals',
+  11: 'Yellow cards',
+  12: 'Yellow cards (extra time)',
+  13: 'Red cards',
+  14: 'Possession (%)',
+  15: 'Aerial duels',
+  16: 'Saves',
+  17: 'Goalkeeper claims',
+  18: 'Dispossessed',
+  19: 'Successful tackles',
+  20: 'Interceptions',
+  21: 'Long passes',
+  22: 'Short passes',
+  23: 'Assists',
+  24: 'Successful crosses',
+  25: 'First substitution',
+  26: 'Last substitution',
+  27: 'First offside',
+  28: 'Last offside',
+  29: 'Substitutions',
+  30: 'Last corner',
+  31: 'Last yellow card',
+  32: 'Substitution (extra time)',
+  33: 'Offside (extra time)',
+  34: 'Shots off target',
+  35: 'Hit the post',
+  36: 'Successful headers',
+  37: 'Blocked shots',
+  38: 'Tackles',
+  39: 'Dribbles',
+  40: 'Throw-ins',
+  41: 'Passes',
+  42: 'Pass accuracy (%)',
+  43: 'Attacks',
+  44: 'Dangerous attacks',
+  45: 'Corner kicks (first half)',
+  46: 'Possession (%) (first half)',
+  47: 'Big chances created',
+  48: 'Big chances missed',
+  49: 'Shots inside the box',
+  50: 'Shots outside the box',
+  51: 'Duels won',
+  52: 'Expected goals (xG)',
+  53: 'Open-play xG',
+  54: 'Set-piece xG',
+  55: 'Non-penalty xG',
+  56: 'Expected goals on target (xGOT)',
+  57: 'Touches in opposition box',
+  58: 'Accurate crosses',
+  59: 'Ground duels won',
+  60: 'Aerial duels won',
+  61: 'Clearances',
+};
+
+const SPORT808_EVENT_NAMES: Record<number, string> = {
+  1: 'Goal',
+  2: 'Red card',
+  3: 'Yellow card',
+  7: 'Penalty scored',
+  8: 'Own goal',
+  9: 'Second yellow card',
+  11: 'Substitution',
+  13: 'Penalty missed',
+  14: 'VAR review',
+};
+
 function mapStats(value: unknown): SportsStat[] {
+  if (typeof value === 'string') {
+    return value.split(';').flatMap((row) => {
+      const [typeValue, homeValue, awayValue] = row.split(',').map((part) => part.trim());
+      const type = parseNumeric(typeValue);
+      const name = type === null ? undefined : SPORT808_STAT_NAMES[type];
+      if (!name || homeValue === undefined || awayValue === undefined) return [];
+      return [{
+        name,
+        category: 'Match',
+        isMajor: false,
+        home: homeValue,
+        away: awayValue,
+      }];
+    });
+  }
+
   return asArray(value).map((raw) => ({
     name: asText(raw.name || raw.label || raw.statName, 'Stat'),
     category: asText(raw.category || raw.period),
@@ -470,6 +571,33 @@ function mapStats(value: unknown): SportsStat[] {
       ? raw.away
       : parseNumeric(raw.awayValue),
   }));
+}
+
+function mapEvents(value: unknown): ApiObject[] {
+  return asArray(value).map((raw, index) => {
+    const eventCode = parseNumeric(raw.kind ?? raw.type);
+    const minute = parseNumeric(raw.time ?? raw.minute);
+    const addedTime = parseNumeric(raw.overtime ?? raw.extraTime);
+    const playerText = asText(raw.playerName || raw.nameEn || raw.nameChs || raw.name);
+    const substitutionPlayers = playerText.split(/[↑↓]/).map((name) => name.trim()).filter(Boolean);
+    const eventTime = minute === null
+      ? asText(raw.eventTime)
+      : `${minute}${addedTime !== null && addedTime > 0 ? `+${addedTime}` : ''}`;
+    const isHome = raw.isHome ?? raw.homeEvent;
+    const explicitType = [raw.eventType, raw.typeName, raw.label]
+      .find((candidate) => typeof candidate === 'string' && candidate.trim());
+
+    return {
+      ...raw,
+      id: raw.id ?? `${eventCode ?? 'event'}-${eventTime || index}-${index}`,
+      sort: minute === null ? index : minute + (addedTime || 0) / 100,
+      eventTime,
+      eventType: asText(explicitType, eventCode === null ? 'Match update' : SPORT808_EVENT_NAMES[eventCode] || 'Match update'),
+      playerName: asText(raw.playerName || substitutionPlayers[0] || raw.nameEn || raw.nameChs || raw.name),
+      relatedPlayerName: asText(raw.relatedPlayerName || raw.nameEn2 || raw.nameChs2 || raw.playerName2 || substitutionPlayers[1]),
+      teamSide: asText(raw.teamSide || (isHome === true ? 'HOME' : isHome === false ? 'AWAY' : '')),
+    };
+  });
 }
 
 export async function getMatchDetail(
@@ -524,12 +652,12 @@ export async function getMatchDetail(
       home: asArray(asObject(data.missingPlayers).home),
       away: asArray(asObject(data.missingPlayers).away),
     },
-    stats: mapStats(data.stats || rawMatch.stats),
+    stats: mapStats(firstPopulated(data.stats, rawMatch.stats, data.technicCount, rawMatch.technicCount)),
     trends: asArray(data.trends || rawMatch.trends),
     predictions: asArray(data.predictions || rawMatch.predictions),
     topPerformers: asArray(data.topPerformers || rawMatch.topPerformers),
     headToHead: asArray(asObject(data.h2h).matches),
-    events: asArray(data.events),
+    events: mapEvents(firstPopulated(data.events, data.event, rawMatch.events, rawMatch.event)),
     standings: asArray(data.standings || page.teamStanding),
     odds: asArray(data.odds),
     flags: {

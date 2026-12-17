@@ -7,6 +7,7 @@ const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const config = readFileSync(path.join(projectDir, 'lib/config.ts'), 'utf8');
 const sports = readFileSync(path.join(projectDir, 'lib/sports.ts'), 'utf8');
 const sportsScreen = readFileSync(path.join(projectDir, 'components/sports/Sport808LiveSportsScreen.tsx'), 'utf8');
+const matchDetails = readFileSync(path.join(projectDir, 'components/sports/SportsMatchDetailsModal.tsx'), 'utf8');
 const player = readFileSync(path.join(projectDir, 'app/player.tsx'), 'utf8');
 
 assert.match(config, /SPORT808_API_BASE\s*=\s*'https:\/\/movieapi1\.nabeestech\.com\/sport808'/,
@@ -23,6 +24,32 @@ assert.match(sports, /1: 'Live'[\s\S]*2: 'Live'[\s\S]*3: 'Live'/,
   'Sport808 live status codes should map to live status labels');
 assert.match(sports, /match\/\$\{sportPath\}\/detail\/\$\{encodeURIComponent\(matchId\)\}/,
   'match details should use the documented sport-specific detail endpoint');
+assert.match(sports, /data\.technicCount/,
+  'packed live technical statistics should be read from the provider detail response');
+assert.match(sports, /data\.event/,
+  'provider event records should be read from the singular event field');
+assert.match(sports, /SPORT808_STAT_NAMES/,
+  'packed technical-stat identifiers should display their documented labels');
+assert.match(sports, /SPORT808_EVENT_NAMES/,
+  'numeric event kinds should display their documented labels');
+assert.match(sports, /raw\.nameEn/,
+  'Sport808 event records should map player names');
+assert.match(sports, /raw\.time/,
+  'Sport808 event records should map match minutes');
+assert.match(sports, /raw\.isHome/,
+  'Sport808 event records should map the team side');
+assert.match(matchDetails, /details\?\.predictions/,
+  'the redesigned match center should render predictions when the API provides them');
+assert.match(matchDetails, /details\?\.topPerformers/,
+  'the redesigned match center should render performers when the API provides them');
+assert.match(matchDetails, /details\?\.trends/,
+  'the redesigned match center should render feed trends when the API provides them');
+assert.match(matchDetails, /details\?\.events/,
+  'the redesigned match center should render events when the API provides them');
+assert.match(matchDetails, /details\?\.stats/,
+  'the redesigned match center should render statistics when the API provides them');
+assert.match(matchDetails, /lineupAvailable/,
+  'the redesigned match center should render team sheets when the API provides them');
 assert.match(sports, /mapChannels\(data\.channels \|\| rawMatch\.channels/,
   'live channel choices should come from channels returned by actual match details');
 assert.match(sports, /stream\/resolve\?\$\{params\.toString\(\)\}/,
@@ -46,4 +73,4 @@ assert.match(player, /contentType: 'hls'/,
 assert.match(player, /This live match stream could not be loaded|This live match stream could not be started/,
   'playback failures should explain the problem without exposing stream URLs');
 
-console.log('Sport808 sports checks passed: live feed, match details, channel resolution, and Expo HLS playback.');
+console.log('Sport808 sports checks passed: live feed, mapped match details, channel resolution, Expo HLS playback, and match-center sections.');

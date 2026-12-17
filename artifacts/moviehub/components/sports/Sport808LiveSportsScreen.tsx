@@ -48,6 +48,8 @@ function matchStatus(match: Match): string {
 
 function TeamMark({ team, size = 42 }: { team: Match['home']; size?: number }) {
   const colors = useColors();
+  const [imageFailed, setImageFailed] = useState(false);
+  useEffect(() => setImageFailed(false), [team.logo]);
   return (
     <View
       style={[
@@ -61,8 +63,8 @@ function TeamMark({ team, size = 42 }: { team: Match['home']; size?: number }) {
         },
       ]}
     >
-      {team.logo ? (
-        <Image source={{ uri: team.logo }} contentFit="contain" cachePolicy="disk" transition={160} style={{ width: size * 0.75, height: size * 0.75 }} />
+      {team.logo && !imageFailed ? (
+        <Image source={{ uri: team.logo }} onError={() => setImageFailed(true)} contentFit="contain" cachePolicy="disk" transition={160} style={{ width: size * 0.75, height: size * 0.75 }} />
       ) : (
         <Text style={[styles.teamInitials, { color: colors.foreground, fontSize: size * 0.27 }]}>{initials(team.name)}</Text>
       )}
